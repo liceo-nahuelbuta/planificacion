@@ -88,6 +88,7 @@ async function render(vista, arg) {
   cabecera();
   try {
     if (!yo) return vLogin();
+    if (!yo.aprobado && yo.rol !== "utp") return vPendiente();
     if (vista === "editar") return await vEditor(arg);
     $app.innerHTML = `<nav class="tabs">
       <button data-tab="mis" class="${pestaña === "mis" ? "act" : ""}">Mis planificaciones</button>
@@ -146,6 +147,7 @@ function vLogin() {
       options: { data: { nombre: rn.value.trim(), asignaturas: ra.value.trim() }, emailRedirectTo: location.origin + location.pathname } });
     if (error) { rerr.textContent = /registered|already/i.test(error.message) ? "Ese correo ya está registrado." : "No se pudo registrar: " + error.message; return; }
     if (!data.session) { rerr.textContent = "Cuenta creada. Revisa tu correo para confirmarla y luego ingresa."; return; }
+    // la cuenta queda pendiente hasta que UTP la apruebe
     await cargarPerfil(); render();
   };
 }
@@ -159,6 +161,14 @@ async function vNuevaClave() {
     if (error) { ncerr.textContent = error.message; return; }
     await cargarPerfil(); render();
   };
+}
+
+function vPendiente() {
+  $app.innerHTML = `<div class="card centro" style="max-width:560px"><h2>Cuenta pendiente de aprobación</h2>
+    <p>Hola ${esc(yo.nombre)}. Tu cuenta fue creada y la Unidad Técnico-Pedagógica debe aprobarla antes de que puedas planificar.</p>
+    <p class="muted">Cuando te avisen que fue aprobada, presiona el botón.</p>
+    <button class="pri" id="bRev">Ya me aprobaron, revisar</button></div>`;
+  document.getElementById("bRev").onclick = async () => { await cargarPerfil(); render(); };
 }
 
 // ---------- listas ----------
@@ -215,15 +225,26 @@ async function vCobertura(v) {
    <td><span class="bar"><div style="width:${f.pc}%"></div></span> ${f.pc}%</td></tr>`).join("")}</table></div>` : `<p class="muted">Sin planificaciones todavía.</p>`}</div>`;
 }
 async function vDocentes(v) {
-  const { data, error } = await sb.from("perfiles").select("*").order("nombre");
+  const { data, error } = await sb.from("perfiles").select("*").order("aprobado").order("nombre");
   if (error) throw error;
-  v.innerHTML = `<div class="card"><h2>Docentes registrados</h2><div class="scroll"><table class="list"><tr><th>Nombre</th><th>Correo</th><th>Asignaturas</th><th>Rol</th></tr>
-   ${data.map(p => `<tr><td>${esc(p.nombre)}</td><td>${esc(p.correo)}</td><td>${esc(p.asignaturas)}</td>
-   <td><select data-rol="${esc(p.id)}" ${p.id === yo.id ? "disabled" : ""}><option value="docente" ${p.rol === "docente" ? "selected" : ""}>Docente</option><option value="utp" ${p.rol === "utp" ? "selected" : ""}>UTP</option></select></td></tr>`).join("")}
-   </table></div><p class="muted">Un usuario UTP ve, edita y reasigna todas las planificaciones.</p></div>`;
+  const pend = data.filter(p => !p.aprobado && p.rol !== "utp").length;
+  v.innerHTML = `<div class="card"><h2>Docentes registrados</h2>
+   ${pend ? `<div class="aviso">${pend} cuenta(s) esperan aprobación.</div>` : ""}
+   <div class="scroll"><table class="list"><tr><th>Nombre</th><th>Correo</th><th>Asignaturas</th><th>Registro</th><th>Estado</th><th>Rol</th></tr>
+   ${data.map(p => { const ok = p.aprobado || p.rol === "utp";
+     return `<tr><td>${esc(p.nombre)}</td><td>${esc(p.correo)}</td><td>${esc(p.asignaturas)}</td><td class="muted">${new Date(p.creado).toLocaleDateString("es-CL")}</td>
+     <td>${ok ? `<span class="pill ok">Aprobada</span>${p.id !== yo.id ? ` <button class="mini del" data-apr="${esc(p.id)}" data-v="0">Suspender</button>` : ""}`
+              : `<span class="pill">Pendiente</span> <button class="mini pri" data-apr="${esc(p.id)}" data-v="1">Aprobar</button>`}</td>
+     <td><select data-rol="${esc(p.id)}" ${p.id === yo.id ? "disabled" : ""} aria-label="Rol"><option value="docente" ${p.rol === "docente" ? "selected" : ""}>Docente</option><option value="utp" ${p.rol === "utp" ? "selected" : ""}>UTP</option></select></td></tr>`; }).join("")}
+   </table></div><p class="muted">Solo las cuentas aprobadas pueden ver y crear planificaciones. Un usuario UTP ve, edita y reasigna todas las planificaciones.</p></div>`;
   document.querySelectorAll("[data-rol]").forEach(s => s.onchange = async () => {
-    const { error } = await sb.from("perfiles").update({ rol: s.value }).eq("id", s.dataset.rol);
-    if (error) alertaVista(v, error.message);
+    const cambios = { rol: s.value }; if (s.value === "utp") cambios.aprobado = true;
+    const { error } = await sb.from("perfiles").update(cambios).eq("id", s.dataset.rol);
+    if (error) alertaVista(v, error.message); else render();
+  });
+  document.querySelectorAll("[data-apr]").forEach(b => b.onclick = async () => {
+    const { error } = await sb.from("perfiles").update({ aprobado: b.dataset.v === "1" }).eq("id", b.dataset.apr);
+    if (error) alertaVista(v, error.message); else render();
   });
 }
 function alertaVista(v, m) { v.insertAdjacentHTML("afterbegin", `<div class="aviso">${esc(m)}</div>`); }
