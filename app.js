@@ -276,7 +276,8 @@ async function vCurriculo(v) {
     const filas = datos.map(d => ({ asignatura: d.asignatura, asignatura_slug: d.asignatura_slug, nivel: d.nivel, nivel_slug: d.nivel_slug, plan: d.plan ?? null,
       codigo: d.codigo, numero: Number.isInteger(d.numero) ? d.numero : null, letra: d.letra ?? null, tipo: d.tipo || "OA", eje: d.eje ?? null,
       priorizado: !!d.priorizado, texto: d.texto, indicadores: Array.isArray(d.indicadores) ? d.indicadores : [],
-      unidades: Array.isArray(d.unidades) ? d.unidades.filter(Number.isInteger) : null, fuente_pdf: d.fuente_pdf ?? null }));
+      unidades: Array.isArray(d.unidades) ? d.unidades.filter(Number.isInteger) : null, unidad_titulos: d.unidad_titulos ?? null, fuente_pdf: d.fuente_pdf ?? null }))
+      .filter(d => d.tipo === "OA");
     for (let i = 0; i < filas.length; i += 200) {
       cMsg.textContent = `Cargando… ${i} de ${filas.length}`;
       const { error } = await sb.from("curriculo_oa").upsert(filas.slice(i, i + 200), { onConflict: "asignatura_slug,nivel_slug,codigo" });
@@ -366,10 +367,16 @@ async function vEditor(id) {
 
   function fila(f, i, usados) {
     const oa = oas.find(o => o.codigo === f.oa);
-    const opciones = oas.map(o => `<option value="${esc(o.codigo)}" ${o.codigo === f.oa ? "selected" : ""} ${usados.has(o.codigo) && o.codigo !== f.oa ? "disabled" : ""}>${esc(corto(o.codigo))}${o.priorizado ? " ★" : ""} – ${esc(o.texto.split("\n")[0].slice(0, 80))}${o.texto.length > 80 ? "…" : ""}</option>`).join("");
+    const opt = o => `<option value="${esc(o.codigo)}" ${o.codigo === f.oa ? "selected" : ""} ${usados.has(o.codigo) && o.codigo !== f.oa ? "disabled" : ""}>${esc(corto(o.codigo))}${o.priorizado ? " ★" : ""} – ${esc(o.texto.split("\n")[0].slice(0, 80))}${o.texto.length > 80 ? "…" : ""}</option>`;
+    const porUnidad = new Map();
+    oas.forEach(o => { const u = (o.unidades && o.unidades.length) ? Math.min(...o.unidades) : 0; if (!porUnidad.has(u)) porUnidad.set(u, []); porUnidad.get(u).push(o); });
+    const opciones = porUnidad.size > 1 || !porUnidad.has(0)
+      ? [...porUnidad.keys()].sort((a, b) => (a || 99) - (b || 99)).map(u => { const l = porUnidad.get(u); const t = u ? (l.find(o => o.unidad_titulos?.[u])?.unidad_titulos?.[u] || "") : "";
+          return `<optgroup label="${u ? `Unidad ${u}${t ? " · " + esc(t) : ""}` : "Sin unidad asignada"}">${l.map(opt).join("")}</optgroup>`; }).join("")
+      : oas.map(opt).join("");
     return `<tr>
       <td>${puedeEditar ? `<select class="oaselect screen-only" data-oa="${i}" aria-label="Objetivo de aprendizaje"><option value="">Seleccione OA…</option>${opciones}</select>` : ""}
-        ${oa ? `<div class="oa-cod">${esc(corto(oa.codigo))}${oa.eje ? ` <span class="muted" style="font-weight:400">· ${esc(oa.eje)}</span>` : ""}</div><div class="oa-txt">${esc(oa.texto)}</div>` : (f.oa ? `<div class="oa-cod">${esc(f.oa)}</div>` : "")}
+        ${oa ? `<div class="oa-cod">${esc(corto(oa.codigo))}${oa.unidades?.length ? ` <span class="muted" style="font-weight:400">· U${oa.unidades.join(", U")}</span>` : ""}${oa.eje ? ` <span class="muted" style="font-weight:400">· ${esc(oa.eje)}</span>` : ""}</div><div class="oa-txt">${esc(oa.texto)}</div>` : (f.oa ? `<div class="oa-cod">${esc(f.oa)}</div>` : "")}
         <label class="check"><input type="checkbox" data-ok="${i}" ${f.abordado ? "checked" : ""} ${puedeEditar ? "" : "disabled"}> OA abordado</label>
         ${puedeEditar ? `<div class="editbar"><button class="mini" data-up="${i}" aria-label="Subir">↑</button><button class="mini" data-down="${i}" aria-label="Bajar">↓</button><button class="mini del" data-rm="${i}">Quitar</button></div>` : ""}
       </td>
