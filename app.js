@@ -69,7 +69,7 @@ async function cargarIndice() {
 async function curriculo(asig, niv) {
   const k = asig + "|" + niv;
   if (!cacheCurr[k]) {
-    const { data, error } = await sb.from("curriculo_oa").select("*").eq("asignatura_slug", asig).eq("nivel_slug", niv).order("tipo").order("numero");
+    const { data, error } = await sb.from("curriculo_oa").select("*").eq("asignatura_slug", asig).eq("nivel_slug", niv).eq("tipo", "OA").order("numero");
     if (error) throw error;
     cacheCurr[k] = data;
   }
@@ -326,9 +326,7 @@ async function vEditor(id) {
 
   function fila(f, i, usados) {
     const oa = oas.find(o => o.codigo === f.oa);
-    const grupos = [["OA", "Objetivos de aprendizaje"], ["OAH", "Objetivos de habilidades"], ["OAA", "Objetivos de actitudes"]];
-    const opciones = grupos.map(([t, nom]) => { const l = oas.filter(o => o.tipo === t); if (!l.length) return "";
-      return `<optgroup label="${nom}">${l.map(o => `<option value="${esc(o.codigo)}" ${o.codigo === f.oa ? "selected" : ""} ${usados.has(o.codigo) && o.codigo !== f.oa ? "disabled" : ""}>${esc(corto(o.codigo))}${o.priorizado ? " ★" : ""} – ${esc(o.texto.split("\n")[0].slice(0, 80))}${o.texto.length > 80 ? "…" : ""}</option>`).join("")}</optgroup>`; }).join("");
+    const opciones = oas.map(o => `<option value="${esc(o.codigo)}" ${o.codigo === f.oa ? "selected" : ""} ${usados.has(o.codigo) && o.codigo !== f.oa ? "disabled" : ""}>${esc(corto(o.codigo))}${o.priorizado ? " ★" : ""} – ${esc(o.texto.split("\n")[0].slice(0, 80))}${o.texto.length > 80 ? "…" : ""}</option>`).join("");
     return `<tr>
       <td>${puedeEditar ? `<select class="oaselect screen-only" data-oa="${i}" aria-label="Objetivo de aprendizaje"><option value="">Seleccione OA…</option>${opciones}</select>` : ""}
         ${oa ? `<div class="oa-cod">${esc(corto(oa.codigo))}${oa.eje ? ` <span class="muted" style="font-weight:400">· ${esc(oa.eje)}</span>` : ""}</div><div class="oa-txt">${esc(oa.texto)}</div>` : (f.oa ? `<div class="oa-cod">${esc(f.oa)}</div>` : "")}
