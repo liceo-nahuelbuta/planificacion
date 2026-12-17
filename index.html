@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Planificación 2027 · Liceo Polivalente Nahuelbuta</title>
+<link rel="icon" href="logo.png">
+<style>
+:root{--verde:#057d40;--verde2:#035a2e;--verde-claro:#e7f3ec;--amarillo:#f1e90a;--amarillo-suave:#fdfbd6;--gris:#f4f6f4;--borde:#c8d3cc;--txt:#17211b;--rojo:#b3261e}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;color:var(--txt);background:var(--gris)}
+header.top{background:var(--verde);color:#fff;padding:8px 20px;display:flex;align-items:center;gap:14px;border-bottom:5px solid var(--amarillo)}
+header.top img{height:54px}
+header.top .t1{font-size:12px;letter-spacing:.02em;color:var(--amarillo);font-weight:700}
+header.top .t2{font-size:18px;font-weight:700;line-height:1.15}
+header.top .sp{flex:1}
+header.top button{background:transparent;border:1px solid #ffffff99;color:#fff}
+nav.tabs{display:flex;gap:4px;margin-bottom:14px;flex-wrap:wrap}
+nav.tabs button{border-radius:6px 6px 0 0;border-bottom:3px solid transparent}
+nav.tabs button.act{background:var(--verde);color:#fff;border-bottom-color:var(--amarillo)}
+main{max-width:1280px;margin:0 auto;padding:20px 16px}
+.card{background:#fff;border:1px solid var(--borde);border-radius:8px;padding:18px;margin-bottom:16px}
+h2{font-size:18px;margin:0 0 12px;color:var(--verde2)}
+label{font-size:13px;font-weight:600;display:block;margin-bottom:4px}
+input,select,textarea{font:inherit;font-size:15px;padding:7px 9px;border:1px solid var(--borde);border-radius:6px;width:100%;background:#fff;color:inherit}
+input:focus,select:focus,textarea:focus,button:focus-visible{outline:2px solid var(--verde);outline-offset:1px}
+textarea{resize:vertical;min-height:110px}
+button{font:inherit;font-size:14px;padding:7px 14px;border-radius:6px;border:1px solid var(--verde);background:#fff;color:var(--verde2);cursor:pointer}
+button.pri{background:var(--verde);color:#fff}
+button.pri:hover{background:var(--verde2)}
+button:disabled{opacity:.5;cursor:default}
+button.mini{padding:2px 8px;font-size:12px}
+button.del{border-color:var(--rojo);color:var(--rojo)}
+.grid{display:grid;gap:12px}
+.g2{grid-template-columns:repeat(auto-fit,minmax(280px,1fr))}
+.g4{grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.muted{color:#56645b;font-size:13px}
+.pill{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;background:var(--amarillo-suave);color:#5d5800;border:1px solid #e6dc6a}
+.pill.ok{background:var(--verde-claro);color:var(--verde2);border-color:#b8dcc6}
+table.list{width:100%;border-collapse:collapse;font-size:14px}
+table.list th,table.list td{border-bottom:1px solid #e1e8e3;padding:8px;text-align:left;vertical-align:top}
+table.list th{font-size:12px;color:#56645b;font-weight:600}
+.scroll{overflow-x:auto}
+.bar{height:10px;background:#e1e8e3;border-radius:5px;overflow:hidden;min-width:110px;display:inline-block;vertical-align:middle;width:140px}
+.bar>div{height:100%;background:var(--verde)}
+.hidden{display:none!important}
+.aviso{background:var(--amarillo-suave);border:1px solid #e6dc6a;padding:8px 12px;border-radius:6px;font-size:13px;margin-bottom:12px}
+.error{color:var(--rojo);font-size:13px}
+.centro{max-width:880px;margin:0 auto}
+.bienv{display:flex;gap:18px;align-items:center;margin-bottom:16px}
+.bienv img{height:110px}
+.bienv h1{font-size:28px;margin:0;color:var(--verde2);line-height:1.1}
+
+/* ---- Hoja de planificación ---- */
+.hoja{background:#fff;border:1px solid var(--borde);padding:16px}
+.hoja .enc0{display:flex;align-items:center;gap:12px;margin-bottom:4px}
+.hoja .enc0 img{height:52px}
+.hoja .enc0 div{flex:1;text-align:center}
+.hoja .titulo{font-weight:700;font-size:15px}
+.hoja .sub{font-size:12px;font-weight:600}
+.hoja .prop{font-size:11px;margin:4px 0 8px}
+table.enc,table.plan{width:100%;border-collapse:collapse;table-layout:fixed}
+table.enc td{border:1px solid #333;padding:4px 6px;font-size:12px;vertical-align:top}
+table.enc td b{font-size:11px}
+table.plan th{background:var(--verde);color:#fff;border:1px solid #333;font-size:11px;padding:5px;text-align:center}
+table.plan th small{font-weight:400;font-style:italic;display:block}
+table.plan td{border:1px solid #333;padding:5px 6px;font-size:12px;vertical-align:top}
+table.plan col.c1{width:23%}table.plan col.c2{width:31%}table.plan col.c3{width:36%}table.plan col.c4{width:10%}
+.oa-cod{font-weight:700}
+.oa-txt{white-space:pre-line;font-size:11.5px}
+ul.ind{margin:0;padding-left:14px}
+ul.ind li{margin-bottom:2px;font-size:11.5px}
+.horas{text-align:center;font-weight:700}
+.check{display:flex;gap:4px;align-items:center;font-size:11px;margin-top:6px;color:var(--verde2);font-weight:600}
+.check input{width:auto}
+.foco-print{white-space:pre-line;font-size:11.5px}
+.editbar{display:flex;gap:4px;margin-top:6px}
+.dua td{background:#f6f9f7}
+.oaselect{font-size:12px}
+.print-only{display:none}
+#modal{position:fixed;inset:0;background:#0006;display:flex;align-items:center;justify-content:center;padding:16px;z-index:9}
+#modal .card{max-width:440px;width:100%}
+
+@media print{
+  @page{size:letter landscape;margin:8mm}
+  body{background:#fff}
+  header.top,nav.tabs,.noprint,.editbar,.screen-only,.card:not(.hoja-wrap){display:none!important}
+  .print-only{display:block!important}
+  main{max-width:none;padding:0}
+  .hoja-wrap{border:none;padding:0;margin:0}
+  .hoja{border:none;padding:0}
+  table.plan td,table.plan th{font-size:9.5px;padding:3px 4px}
+  table.enc td{font-size:9.5px;padding:2px 4px}
+  .oa-txt,ul.ind li,.foco-print{font-size:9px}
+  .hoja .enc0 img{height:40px}
+  table.plan tr{page-break-inside:avoid}
+  thead{display:table-header-group}
+  *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+}
+</style>
+</head>
+<body>
+<header class="top">
+  <img src="logo.png" alt="Insignia Liceo Polivalente Nahuelbuta de Contulmo">
+  <div><div class="t1">LICEO POLIVALENTE NAHUELBUTA · CONTULMO</div><div class="t2">Planificación por Unidades 2027</div></div>
+  <span class="sp"></span>
+  <span id="quien"></span>
+  <button id="btnSalir" class="hidden">Cerrar sesión</button>
+</header>
+<main id="app"><p class="muted">Cargando…</p></main>
+<div id="modal" class="hidden"></div>
+<script src="supabase.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

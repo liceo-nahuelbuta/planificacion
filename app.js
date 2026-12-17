@@ -1,0 +1,395 @@
+/* Plataforma de Planificación por Unidades 2027
+   Liceo Polivalente Nahuelbuta de Contulmo
+   Backend: Supabase (auth + Postgres con RLS). */
+{
+const SUPABASE_URL = "https://qexwwkpikbyarhkeoiej.supabase.co";
+const SUPABASE_KEY = "sb_publishable_G5mSSU5lo825Oy8w2pwfoA_IZ9GVppX";
+const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+const NIVELES = [["7-basico","7° básico"],["8-basico","8° básico"],["1-medio","1° medio"],["2-medio","2° medio"],["3-medio","3° medio"],["4-medio","4° medio"]];
+const nivelNombre = s => (NIVELES.find(n => n[0] === s) || [s, s])[1];
+const LETRAS = ["A","B","C","D","E"];
+const SEMESTRES = ["Primer Semestre","Segundo Semestre","Anual"];
+const HAB_DEF = "Identificar, comprender, aplicar, analizar, evaluar y crear.";
+const DUA_DEF = "Trabajo colaborativo docente–PIE mediante soportes variados y modelamiento; flexibilidad en productos, apoyos y tiempos; contextualización, codocencia, retroalimentación oportuna y PACI según necesidad.";
+const PROPOSITO = "organizar la cobertura curricular de la unidad de manera práctica y flexible, explicitando la relación entre los Objetivos de Aprendizaje, la totalidad de sus indicadores de evaluación, los propósitos breves por bloque de clase y el tiempo pedagógico asignado para facilitar el seguimiento técnico-pedagógico.";
+
+const $app = document.getElementById("app");
+const $modal = document.getElementById("modal");
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const corto = c => String(c || "").replace(/^[A-Z0-9]+\s+/, "");   // "MA1M OA 03" -> "OA 03"
+const sumaHoras = filas => filas.reduce((s, f) => s + (parseFloat(f.horas) || 0), 0);
+
+let yo = null;          // perfil
+let pestaña = "mis";
+let indice = null;      // [{asignatura, asignatura_slug, nivel_slug, total}]
+const cacheCurr = {};   // clave -> [oa]
+
+// ---------- utilidades de UI ----------
+function confirmar(texto) {
+  return new Promise(res => {
+    $modal.innerHTML = `<div class="card"><p>${esc(texto)}</p><div class="row"><button class="pri" id="mSi">Sí</button><button id="mNo">Cancelar</button></div></div>`;
+    $modal.classList.remove("hidden");
+    const fin = v => { $modal.classList.add("hidden"); $modal.innerHTML = ""; res(v); };
+    document.getElementById("mSi").onclick = () => fin(true);
+    document.getElementById("mNo").onclick = () => fin(false);
+  });
+}
+function cabecera() {
+  document.getElementById("quien").textContent = yo ? `${yo.nombre} · ${yo.rol === "utp" ? "UTP" : "Docente"}` : "";
+  document.getElementById("btnSalir").classList.toggle("hidden", !yo);
+}
+document.getElementById("btnSalir").onclick = async () => { await sb.auth.signOut(); yo = null; render(); };
+
+// ---------- datos ----------
+async function cargarPerfil() {
+  const { data: { session } } = await sb.auth.getSession();
+  if (!session) { yo = null; return; }
+  const { data } = await sb.from("perfiles").select("*").eq("id", session.user.id).single();
+  yo = data || null;
+}
+async function cargarIndice() {
+  if (indice) return indice;
+  const filas = [];
+  for (let desde = 0; ; desde += 1000) {
+    const { data, error } = await sb.from("curriculo_oa").select("asignatura,asignatura_slug,nivel_slug,tipo").range(desde, desde + 999);
+    if (error) throw error;
+    filas.push(...data);
+    if (data.length < 1000) break;
+  }
+  const m = new Map();
+  filas.forEach(r => {
+    const k = r.asignatura_slug + "|" + r.nivel_slug;
+    if (!m.has(k)) m.set(k, { asignatura: r.asignatura, asignatura_slug: r.asignatura_slug, nivel_slug: r.nivel_slug, total: 0 });
+    if (r.tipo === "OA") m.get(k).total++;
+  });
+  indice = [...m.values()].sort((a, b) => a.asignatura.localeCompare(b.asignatura));
+  return indice;
+}
+async function curriculo(asig, niv) {
+  const k = asig + "|" + niv;
+  if (!cacheCurr[k]) {
+    const { data, error } = await sb.from("curriculo_oa").select("*").eq("asignatura_slug", asig).eq("nivel_slug", niv).order("tipo").order("numero");
+    if (error) throw error;
+    cacheCurr[k] = data;
+  }
+  return cacheCurr[k];
+}
+async function listarPlanes(filtro) {
+  let q = sb.from("planificaciones").select("id,docente_id,asignatura,asignatura_slug,nivel_slug,curso,semestre,unidad_n,unidad_titulo,filas,actualizado,perfiles(nombre)");
+  if (filtro?.docente) q = q.eq("docente_id", filtro.docente);
+  const { data, error } = await q.order("curso").order("asignatura").order("unidad_n");
+  if (error) throw error;
+  return data;
+}
+
+// ---------- ruteo ----------
+async function render(vista, arg) {
+  cabecera();
+  try {
+    if (!yo) return vLogin();
+    if (vista === "editar") return await vEditor(arg);
+    $app.innerHTML = `<nav class="tabs">
+      <button data-tab="mis" class="${pestaña === "mis" ? "act" : ""}">Mis planificaciones</button>
+      <button data-tab="todas" class="${pestaña === "todas" ? "act" : ""}">${yo.rol === "utp" ? "Todas las planificaciones" : "Planificaciones del liceo"}</button>
+      ${yo.rol === "utp" ? `<button data-tab="cobertura" class="${pestaña === "cobertura" ? "act" : ""}">Cobertura curricular</button>
+      <button data-tab="docentes" class="${pestaña === "docentes" ? "act" : ""}">Docentes</button>` : ""}
+    </nav><div id="vista"><p class="muted">Cargando…</p></div>`;
+    document.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => { pestaña = b.dataset.tab; render(); });
+    const v = document.getElementById("vista");
+    if (pestaña === "mis") await vMis(v);
+    else if (pestaña === "todas") await vTodas(v);
+    else if (pestaña === "cobertura") await vCobertura(v);
+    else if (pestaña === "docentes") await vDocentes(v);
+  } catch (e) {
+    console.error(e);
+    $app.innerHTML = `<div class="card"><p class="error">Ocurrió un error: ${esc(e.message || e)}</p><button id="reint">Reintentar</button></div>`;
+    document.getElementById("reint").onclick = () => render(vista, arg);
+  }
+}
+
+// ---------- ingreso / registro ----------
+function vLogin() {
+  $app.innerHTML = `
+  <div class="centro">
+  <div class="bienv"><img src="logo.png" alt=""><div><h1>Planificación por Unidades 2027</h1><div class="muted">Unidad Técnico-Pedagógica · Liceo Polivalente Nahuelbuta de Contulmo</div></div></div>
+  <div class="grid g2">
+   <form class="card" id="fIn"><h2>Ingresar</h2>
+    <div class="grid"><div><label for="lc">Correo</label><input id="lc" type="email" autocomplete="username" required></div>
+    <div><label for="lk">Contraseña</label><input id="lk" type="password" autocomplete="current-password" required></div>
+    <div class="row"><button class="pri">Ingresar</button><button type="button" id="bOlvido">Olvidé mi contraseña</button></div>
+    <div id="lerr" class="error"></div></div></form>
+   <form class="card" id="fReg"><h2>Registro de docente</h2>
+    <div class="grid"><div><label for="rn">Nombre completo</label><input id="rn" required></div>
+    <div><label for="rc">Correo</label><input id="rc" type="email" autocomplete="email" required></div>
+    <div><label for="ra">Asignatura(s) que imparte</label><input id="ra" placeholder="Ej: Matemática"></div>
+    <div><label for="rk">Contraseña (mínimo 6 caracteres)</label><input id="rk" type="password" autocomplete="new-password" minlength="6" required></div>
+    <div><button class="pri">Crear cuenta</button></div>
+    <div id="rerr" class="error"></div></div></form>
+  </div></div>`;
+  const lerr = document.getElementById("lerr"), rerr = document.getElementById("rerr");
+  document.getElementById("fIn").onsubmit = async e => {
+    e.preventDefault(); lerr.textContent = "";
+    const { error } = await sb.auth.signInWithPassword({ email: lc.value.trim(), password: lk.value });
+    if (error) { lerr.textContent = /confirm/i.test(error.message) ? "Debes confirmar tu correo antes de ingresar (revisa tu bandeja)." : "Correo o contraseña incorrectos."; return; }
+    await cargarPerfil(); render();
+  };
+  document.getElementById("bOlvido").onclick = async () => {
+    lerr.textContent = "";
+    if (!lc.value.trim()) { lerr.textContent = "Escribe tu correo arriba y vuelve a presionar."; return; }
+    const { error } = await sb.auth.resetPasswordForEmail(lc.value.trim(), { redirectTo: location.origin + location.pathname });
+    lerr.textContent = error ? "No se pudo enviar el correo: " + error.message : "Te enviamos un correo para restablecer la contraseña.";
+  };
+  document.getElementById("fReg").onsubmit = async e => {
+    e.preventDefault(); rerr.textContent = "";
+    const { data, error } = await sb.auth.signUp({ email: rc.value.trim(), password: rk.value,
+      options: { data: { nombre: rn.value.trim(), asignaturas: ra.value.trim() }, emailRedirectTo: location.origin + location.pathname } });
+    if (error) { rerr.textContent = /registered|already/i.test(error.message) ? "Ese correo ya está registrado." : "No se pudo registrar: " + error.message; return; }
+    if (!data.session) { rerr.textContent = "Cuenta creada. Revisa tu correo para confirmarla y luego ingresa."; return; }
+    await cargarPerfil(); render();
+  };
+}
+async function vNuevaClave() {
+  $app.innerHTML = `<form class="card centro" id="fNc" style="max-width:440px"><h2>Nueva contraseña</h2>
+    <label for="nc">Contraseña nueva</label><input id="nc" type="password" minlength="6" required autocomplete="new-password">
+    <p><button class="pri">Guardar</button></p><div id="ncerr" class="error"></div></form>`;
+  document.getElementById("fNc").onsubmit = async e => {
+    e.preventDefault();
+    const { error } = await sb.auth.updateUser({ password: nc.value });
+    if (error) { ncerr.textContent = error.message; return; }
+    await cargarPerfil(); render();
+  };
+}
+
+// ---------- listas ----------
+function tablaPlanes(lista, conDocente) {
+  if (!lista.length) return `<p class="muted">Aún no hay planificaciones.</p>`;
+  return `<div class="scroll"><table class="list"><tr>${conDocente ? "<th>Docente</th>" : ""}<th>Curso</th><th>Asignatura</th><th>Unidad</th><th>Período</th><th>Horas</th><th>OA abordados</th><th>Actualizada</th><th></th></tr>
+  ${lista.map(p => { const tot = p.filas.length, ok = p.filas.filter(f => f.abordado).length;
+    return `<tr>${conDocente ? `<td>${esc(p.perfiles?.nombre)}</td>` : ""}<td>${esc(p.curso)}</td><td>${esc(p.asignatura)}</td>
+    <td>U${esc(p.unidad_n)}${p.unidad_titulo ? ": " + esc(p.unidad_titulo) : ""}</td><td>${esc(p.semestre)}</td>
+    <td>${sumaHoras(p.filas)}</td><td><span class="pill ${ok === tot && tot ? "ok" : ""}">${ok}/${tot}</span></td>
+    <td class="muted">${new Date(p.actualizado).toLocaleDateString("es-CL")}</td>
+    <td><button class="mini" data-abrir="${esc(p.id)}">Abrir</button></td></tr>`; }).join("")}</table></div>`;
+}
+const enlazarAbrir = () => document.querySelectorAll("[data-abrir]").forEach(b => b.onclick = () => render("editar", b.dataset.abrir));
+
+async function vMis(v) {
+  const mis = await listarPlanes({ docente: yo.id });
+  v.innerHTML = `<div class="card"><div class="row"><h2 style="margin:0;flex:1">Mis planificaciones</h2><button class="pri" id="bNueva">+ Nueva unidad</button></div></div>
+  <div class="card">${tablaPlanes(mis, false)}</div>`;
+  document.getElementById("bNueva").onclick = () => render("editar", null);
+  enlazarAbrir();
+}
+async function vTodas(v) {
+  const ps = await listarPlanes();
+  const docentes = [...new Set(ps.map(p => p.perfiles?.nombre))].sort();
+  const cursos = [...new Set(ps.map(p => p.curso))].sort();
+  const asigs = [...new Set(ps.map(p => p.asignatura))].sort();
+  const opts = l => l.map(d => `<option>${esc(d)}</option>`).join("");
+  v.innerHTML = `<div class="card"><h2>${yo.rol === "utp" ? "Planificaciones del establecimiento" : "Planificaciones del liceo (solo lectura)"}</h2>
+   <div class="grid g4"><div><label for="fD">Docente</label><select id="fD"><option value="">Todos</option>${opts(docentes)}</select></div>
+   <div><label for="fC">Curso</label><select id="fC"><option value="">Todos</option>${opts(cursos)}</select></div>
+   <div><label for="fA">Asignatura</label><select id="fA"><option value="">Todas</option>${opts(asigs)}</select></div></div>
+   <div id="tl" style="margin-top:12px"></div></div>`;
+  const pinta = () => { const l = ps.filter(p => (!fD.value || p.perfiles?.nombre === fD.value) && (!fC.value || p.curso === fC.value) && (!fA.value || p.asignatura === fA.value));
+    tl.innerHTML = tablaPlanes(l, true); enlazarAbrir(); };
+  fD.onchange = fC.onchange = fA.onchange = pinta; pinta();
+}
+async function vCobertura(v) {
+  const [ps, idx] = await Promise.all([listarPlanes(), cargarIndice()]);
+  const grupos = {};
+  ps.forEach(p => { const k = p.curso + "|" + p.asignatura_slug; (grupos[k] ??= []).push(p); });
+  const filas = Object.values(grupos).map(l => {
+    const ref = idx.find(i => i.asignatura_slug === l[0].asignatura_slug && i.nivel_slug === l[0].nivel_slug);
+    const total = ref ? ref.total : 0;
+    const plan = new Set(), ok = new Set();
+    l.forEach(p => p.filas.forEach(f => { if (f.oa) { plan.add(f.oa); if (f.abordado) ok.add(f.oa); } }));
+    const pc = total ? Math.min(100, Math.round(ok.size * 100 / total)) : 0;
+    return { curso: l[0].curso, asig: l[0].asignatura, plan: plan.size, ok: ok.size, total, pc, docentes: [...new Set(l.map(p => p.perfiles?.nombre))].join(", ") };
+  }).sort((a, b) => (a.curso + a.asig).localeCompare(b.curso + b.asig));
+  v.innerHTML = `<div class="card"><h2>Cobertura curricular</h2>
+   <p class="muted">Por curso y asignatura: OA del programa (sin contar OA de habilidades y actitudes) incluidos en alguna unidad y marcados como abordados.</p>
+   ${filas.length ? `<div class="scroll"><table class="list"><tr><th>Curso</th><th>Asignatura</th><th>Docente(s)</th><th>OA planificados</th><th>OA abordados</th><th>Cobertura</th></tr>
+   ${filas.map(f => `<tr><td>${esc(f.curso)}</td><td>${esc(f.asig)}</td><td>${esc(f.docentes)}</td><td>${f.plan}/${f.total}</td><td>${f.ok}/${f.total}</td>
+   <td><span class="bar"><div style="width:${f.pc}%"></div></span> ${f.pc}%</td></tr>`).join("")}</table></div>` : `<p class="muted">Sin planificaciones todavía.</p>`}</div>`;
+}
+async function vDocentes(v) {
+  const { data, error } = await sb.from("perfiles").select("*").order("nombre");
+  if (error) throw error;
+  v.innerHTML = `<div class="card"><h2>Docentes registrados</h2><div class="scroll"><table class="list"><tr><th>Nombre</th><th>Correo</th><th>Asignaturas</th><th>Rol</th></tr>
+   ${data.map(p => `<tr><td>${esc(p.nombre)}</td><td>${esc(p.correo)}</td><td>${esc(p.asignaturas)}</td>
+   <td><select data-rol="${esc(p.id)}" ${p.id === yo.id ? "disabled" : ""}><option value="docente" ${p.rol === "docente" ? "selected" : ""}>Docente</option><option value="utp" ${p.rol === "utp" ? "selected" : ""}>UTP</option></select></td></tr>`).join("")}
+   </table></div><p class="muted">Un usuario UTP ve, edita y reasigna todas las planificaciones.</p></div>`;
+  document.querySelectorAll("[data-rol]").forEach(s => s.onchange = async () => {
+    const { error } = await sb.from("perfiles").update({ rol: s.value }).eq("id", s.dataset.rol);
+    if (error) alertaVista(v, error.message);
+  });
+}
+function alertaVista(v, m) { v.insertAdjacentHTML("afterbegin", `<div class="aviso">${esc(m)}</div>`); }
+
+// ---------- editor de unidad ----------
+async function vEditor(id) {
+  $app.innerHTML = `<p class="muted">Cargando planificación…</p>`;
+  const idx = await cargarIndice();
+  let p;
+  if (id) {
+    const { data, error } = await sb.from("planificaciones").select("*,perfiles(nombre)").eq("id", id).single();
+    if (error) throw error;
+    p = data;
+  } else {
+    p = { id: null, docente_id: yo.id, perfiles: { nombre: yo.nombre }, asignatura_slug: "", nivel_slug: "", asignatura: "", letra: "A", curso: "", semestre: "Primer Semestre",
+          unidad_n: "1", unidad_titulo: "", semanas: "", habilidades: HAB_DEF, dua: DUA_DEF, filas: [] };
+  }
+  const puedeEditar = yo.rol === "utp" || p.docente_id === yo.id;
+  const ro = puedeEditar ? "" : "disabled";
+  let docentes = [];
+  if (yo.rol === "utp") { const { data } = await sb.from("perfiles").select("id,nombre").order("nombre"); docentes = data || []; }
+  const asignaturas = [...new Map(idx.map(i => [i.asignatura_slug, i.asignatura])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
+  const nivelesDe = a => idx.filter(i => i.asignatura_slug === a).map(i => i.nivel_slug).sort((x, y) => NIVELES.findIndex(n => n[0] === x) - NIVELES.findIndex(n => n[0] === y));
+  let oas = p.asignatura_slug && p.nivel_slug ? await curriculo(p.asignatura_slug, p.nivel_slug) : [];
+  let sucio = false;
+
+  function dibujar() {
+    const usados = new Set(p.filas.map(f => f.oa));
+    $app.innerHTML = `
+    <div class="card noprint"><div class="row">
+      <button id="bVolver">← Volver</button><span style="flex:1"></span>
+      ${puedeEditar ? `<button class="pri" id="bGuardar">Guardar</button>` : ""}
+      <button id="bImprimir">Imprimir (horizontal)</button>
+      ${puedeEditar && p.id ? `<button class="del" id="bBorrar">Eliminar</button>` : ""}
+      <span id="msg" class="muted"></span></div>
+      ${!puedeEditar ? `<p class="muted">Vista de solo lectura: esta planificación es de ${esc(p.perfiles?.nombre)}.</p>` : ""}
+    </div>
+    <div class="card noprint"><h2>Datos de la unidad</h2>
+      <div class="grid g4">
+        <div><label for="eAsig">Asignatura</label><select id="eAsig" ${ro}><option value="">Seleccione…</option>${asignaturas.map(([k, v]) => `<option value="${esc(k)}" ${p.asignatura_slug === k ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></div>
+        <div><label for="eNiv">Nivel</label><select id="eNiv" ${ro}><option value="">Seleccione…</option>${(p.asignatura_slug ? nivelesDe(p.asignatura_slug) : []).map(k => `<option value="${k}" ${p.nivel_slug === k ? "selected" : ""}>${nivelNombre(k)}</option>`).join("")}</select></div>
+        <div><label for="eLet">Letra</label><select id="eLet" ${ro}>${LETRAS.map(l => `<option ${p.letra === l ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+        <div><label for="eSem">Período / semestre</label><select id="eSem" ${ro}>${SEMESTRES.map(s => `<option ${p.semestre === s ? "selected" : ""}>${s}</option>`).join("")}</select></div>
+        <div><label for="eUN">Unidad N.°</label><input id="eUN" value="${esc(p.unidad_n)}" ${ro}></div>
+        <div style="grid-column:span 2"><label for="eUT">Título de la unidad</label><input id="eUT" value="${esc(p.unidad_titulo)}" ${ro}></div>
+        <div><label for="eSe">Duración (semanas)</label><input id="eSe" type="number" min="0" value="${esc(p.semanas)}" ${ro}></div>
+        ${yo.rol === "utp" ? `<div style="grid-column:span 2"><label for="eDoc">Docente responsable</label><select id="eDoc">${docentes.map(d => `<option value="${esc(d.id)}" ${d.id === p.docente_id ? "selected" : ""}>${esc(d.nombre)}</option>`).join("")}</select></div>` : ""}
+      </div>
+    </div>
+    <div class="card hoja-wrap"><div class="hoja">${hoja(usados)}</div></div>`;
+    enlazar();
+  }
+
+  function hoja(usados) {
+    return `
+    <div class="enc0"><img src="logo.png" alt=""><div><div class="titulo">PLANIFICACIÓN DE UNIDAD 2027</div>
+    <div class="sub">LICEO POLIVALENTE NAHUELBUTA DE CONTULMO | UNIDAD TÉCNICO-PEDAGÓGICA</div></div><img src="logo.png" alt="" style="visibility:hidden"></div>
+    <div class="prop"><b>Propósito:</b> ${PROPOSITO}</div>
+    <table class="enc"><tr>
+      <td><b>ASIGNATURA:</b> ${esc(p.asignatura)}</td><td><b>CURSO:</b> ${esc(p.curso)}</td><td><b>DOCENTE:</b> ${esc(p.perfiles?.nombre)}</td><td><b>PERÍODO / SEMESTRE:</b> ${esc(p.semestre)}</td></tr>
+      <tr><td colspan="2"><b>UNIDAD N.° / TÍTULO:</b> ${esc(p.unidad_n)}${p.unidad_titulo ? ": " + esc(p.unidad_titulo) : ""}</td>
+      <td colspan="2"><b>DURACIÓN ESTIMADA / TOTAL DE HORAS PEDAGÓGICAS:</b> ${p.semanas ? esc(p.semanas) + " semanas / " : ""}<span id="totH">${sumaHoras(p.filas)}</span> horas pedagógicas</td></tr>
+      <tr><td colspan="4"><b>HABILIDADES GENÉRICAS:</b> ${puedeEditar ? `<input id="eHab" class="screen-only" value="${esc(p.habilidades)}" style="width:80%"><span class="print-only" style="display:none">${esc(p.habilidades)}</span>` : esc(p.habilidades)}</td></tr>
+    </table>
+    <table class="plan" style="margin-top:6px">
+      <colgroup><col class="c1"><col class="c2"><col class="c3"><col class="c4"></colgroup>
+      <thead><tr>
+        <th>OBJETIVO DE APRENDIZAJE (OA)<small>(N.º y formulación oficial)</small></th>
+        <th>INDICADORES DE EVALUACIÓN<small>(Totalidad de indicadores del OA que permiten verificar el logro)</small></th>
+        <th>FOCO DE TRABAJO Y ORIENTACIÓN DEL APRENDIZAJE<small>(Desglose del OA en bloques de trabajo: ¿Qué se pretende lograr en clase y cómo se evidencia?)</small></th>
+        <th>HORAS PEDAG.</th></tr></thead>
+      <tbody>
+      ${p.filas.map((f, i) => fila(f, i, usados)).join("")}
+      ${puedeEditar ? `<tr class="noprint"><td colspan="4"><button id="bFila" ${oas.length ? "" : "disabled"}>+ Agregar OA</button> <span class="muted">${oas.length ? "Agrega los OA en el orden en que los trabajarás. ★ = OA priorizado." : "Primero elige asignatura y nivel."}</span></td></tr>` : ""}
+      <tr class="dua"><td colspan="4"><b>DUA y Codocencia PIE (Decreto 83):</b>
+        ${puedeEditar ? `<textarea id="eDua" class="screen-only" style="min-height:50px">${esc(p.dua)}</textarea><span class="print-only" style="display:none">${esc(p.dua)}</span>` : esc(p.dua)}</td></tr>
+      </tbody></table>`;
+  }
+
+  function fila(f, i, usados) {
+    const oa = oas.find(o => o.codigo === f.oa);
+    const grupos = [["OA", "Objetivos de aprendizaje"], ["OAH", "Objetivos de habilidades"], ["OAA", "Objetivos de actitudes"]];
+    const opciones = grupos.map(([t, nom]) => { const l = oas.filter(o => o.tipo === t); if (!l.length) return "";
+      return `<optgroup label="${nom}">${l.map(o => `<option value="${esc(o.codigo)}" ${o.codigo === f.oa ? "selected" : ""} ${usados.has(o.codigo) && o.codigo !== f.oa ? "disabled" : ""}>${esc(corto(o.codigo))}${o.priorizado ? " ★" : ""} – ${esc(o.texto.split("\n")[0].slice(0, 80))}${o.texto.length > 80 ? "…" : ""}</option>`).join("")}</optgroup>`; }).join("");
+    return `<tr>
+      <td>${puedeEditar ? `<select class="oaselect screen-only" data-oa="${i}" aria-label="Objetivo de aprendizaje"><option value="">Seleccione OA…</option>${opciones}</select>` : ""}
+        ${oa ? `<div class="oa-cod">${esc(corto(oa.codigo))}${oa.eje ? ` <span class="muted" style="font-weight:400">· ${esc(oa.eje)}</span>` : ""}</div><div class="oa-txt">${esc(oa.texto)}</div>` : (f.oa ? `<div class="oa-cod">${esc(f.oa)}</div>` : "")}
+        <label class="check"><input type="checkbox" data-ok="${i}" ${f.abordado ? "checked" : ""} ${puedeEditar ? "" : "disabled"}> OA abordado</label>
+        ${puedeEditar ? `<div class="editbar"><button class="mini" data-up="${i}" aria-label="Subir">↑</button><button class="mini" data-down="${i}" aria-label="Bajar">↓</button><button class="mini del" data-rm="${i}">Quitar</button></div>` : ""}
+      </td>
+      <td>${oa ? (oa.indicadores?.length ? `<ul class="ind">${oa.indicadores.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : `<span class="muted">El programa no trae indicadores para este OA.</span>`) : ""}</td>
+      <td>${puedeEditar ? `<textarea class="screen-only" data-foco="${i}" placeholder="• Bloque 1 (4 hrs.): …&#10;• Bloque 2 (4 hrs.): …&#10;• Ejemplos de evidencia: …">${esc(f.foco)}</textarea><div class="foco-print print-only" style="display:none">${esc(f.foco)}</div>` : `<div class="foco-print">${esc(f.foco)}</div>`}</td>
+      <td class="horas">${puedeEditar ? `<input type="number" min="0" step="1" data-h="${i}" value="${esc(f.horas)}" style="text-align:center" class="screen-only" aria-label="Horas"><div class="print-only" style="display:none">${f.horas ? esc(f.horas) + " hrs." : ""}</div>` : (f.horas ? esc(f.horas) + " hrs." : "")}</td>
+    </tr>`;
+  }
+
+  function leer() {
+    if (!puedeEditar) return;
+    p.letra = eLet.value; p.semestre = eSem.value; p.unidad_n = eUN.value; p.unidad_titulo = eUT.value; p.semanas = eSe.value;
+    p.curso = p.nivel_slug ? nivelNombre(p.nivel_slug) + " " + p.letra : "";
+    const h = document.getElementById("eHab"), d = document.getElementById("eDua"), doc = document.getElementById("eDoc");
+    if (h) p.habilidades = h.value; if (d) p.dua = d.value;
+    if (doc) { p.docente_id = doc.value; p.perfiles = { nombre: doc.selectedOptions[0].textContent }; }
+  }
+
+  async function guardar() {
+    leer();
+    const msg = document.getElementById("msg");
+    if (!p.asignatura_slug || !p.nivel_slug) { msg.textContent = "Elige asignatura y nivel."; return false; }
+    const fila = { docente_id: p.docente_id, asignatura_slug: p.asignatura_slug, nivel_slug: p.nivel_slug, asignatura: p.asignatura, letra: p.letra, curso: p.curso,
+      semestre: p.semestre, unidad_n: p.unidad_n, unidad_titulo: p.unidad_titulo, semanas: p.semanas, habilidades: p.habilidades, dua: p.dua, filas: p.filas };
+    msg.textContent = "Guardando…";
+    const r = p.id ? await sb.from("planificaciones").update(fila).eq("id", p.id).select("id").single()
+                   : await sb.from("planificaciones").insert(fila).select("id").single();
+    if (r.error) { msg.textContent = "Error al guardar: " + r.error.message; return false; }
+    const nuevo = !p.id; p.id = r.data.id; sucio = false;
+    if (nuevo) dibujar();
+    document.getElementById("msg").textContent = "Guardado ✓ " + new Date().toLocaleTimeString("es-CL", { hour: "2-digit", minute: "2-digit" });
+    return true;
+  }
+
+  function enlazar() {
+    const marcar = () => { sucio = true; const m = document.getElementById("msg"); if (m) m.textContent = "Cambios sin guardar"; };
+    bVolver.onclick = async () => { if (sucio && !(await confirmar("Hay cambios sin guardar. ¿Salir de todos modos?"))) return; render(); };
+    bImprimir.onclick = () => { leer(); dibujar(); setTimeout(() => window.print(), 80); };
+    if (!puedeEditar) return;
+    bGuardar.onclick = guardar;
+    const bB = document.getElementById("bBorrar");
+    if (bB) bB.onclick = async () => { if (await confirmar("¿Eliminar esta planificación? No se puede deshacer.")) { const { error } = await sb.from("planificaciones").delete().eq("id", p.id); if (error) { msg.textContent = error.message; return; } render(); } };
+    eAsig.onchange = async () => {
+      if (p.filas.length && !(await confirmar("Cambiar la asignatura borrará los OA seleccionados. ¿Continuar?"))) { eAsig.value = p.asignatura_slug; return; }
+      leer(); p.asignatura_slug = eAsig.value; p.asignatura = eAsig.value ? eAsig.selectedOptions[0].textContent : "";
+      const nv = nivelesDe(p.asignatura_slug); p.nivel_slug = nv.includes(p.nivel_slug) ? p.nivel_slug : (nv.length === 1 ? nv[0] : "");
+      p.filas = []; oas = p.nivel_slug ? await curriculo(p.asignatura_slug, p.nivel_slug) : []; leer(); sucio = true; dibujar();
+    };
+    eNiv.onchange = async () => {
+      if (p.filas.length && !(await confirmar("Cambiar el nivel borrará los OA seleccionados. ¿Continuar?"))) { eNiv.value = p.nivel_slug; return; }
+      p.nivel_slug = eNiv.value; p.filas = []; oas = p.nivel_slug ? await curriculo(p.asignatura_slug, p.nivel_slug) : []; leer(); sucio = true; dibujar();
+    };
+    [eLet, eSem].forEach(el => el.onchange = () => { leer(); sucio = true; dibujar(); });
+    [eUN, eUT, eSe].forEach(el => el.oninput = marcar);
+    const doc = document.getElementById("eDoc"); if (doc) doc.onchange = () => { leer(); sucio = true; dibujar(); };
+    ["eHab", "eDua"].forEach(i => { const el = document.getElementById(i); if (el) el.oninput = marcar; });
+    const bF = document.getElementById("bFila");
+    if (bF) bF.onclick = () => { leer(); p.filas.push({ oa: "", foco: "", horas: "", abordado: false }); sucio = true; dibujar(); };
+    document.querySelectorAll("[data-oa]").forEach(s => s.onchange = () => { leer(); p.filas[+s.dataset.oa].oa = s.value; sucio = true; dibujar(); });
+    document.querySelectorAll("[data-foco]").forEach(t => t.oninput = () => { p.filas[+t.dataset.foco].foco = t.value; marcar(); });
+    document.querySelectorAll("[data-h]").forEach(t => t.oninput = () => { p.filas[+t.dataset.h].horas = t.value; totH.textContent = sumaHoras(p.filas); marcar(); });
+    document.querySelectorAll("[data-ok]").forEach(t => t.onchange = async () => {
+      const f = p.filas[+t.dataset.ok]; f.abordado = t.checked; f.abordado_en = t.checked ? new Date().toISOString() : null;
+      if (p.id) await guardar(); else marcar();
+    });
+    document.querySelectorAll("[data-rm]").forEach(b => b.onclick = () => { leer(); p.filas.splice(+b.dataset.rm, 1); sucio = true; dibujar(); });
+    const mover = (i, d) => { const j = i + d; if (j < 0 || j >= p.filas.length) return; leer(); [p.filas[i], p.filas[j]] = [p.filas[j], p.filas[i]]; sucio = true; dibujar(); };
+    document.querySelectorAll("[data-up]").forEach(b => b.onclick = () => mover(+b.dataset.up, -1));
+    document.querySelectorAll("[data-down]").forEach(b => b.onclick = () => mover(+b.dataset.down, 1));
+  }
+  window.onbeforeunload = () => sucio ? true : undefined;
+  dibujar();
+}
+
+// ---------- inicio ----------
+sb.auth.onAuthStateChange((ev) => { if (ev === "PASSWORD_RECOVERY") vNuevaClave(); });
+(async () => {
+  await cargarPerfil();
+  if (location.hash.includes("type=recovery")) return;
+  render();
+})();
+}
