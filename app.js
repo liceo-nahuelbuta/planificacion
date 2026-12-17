@@ -7,7 +7,8 @@ const SUPABASE_KEY = "sb_publishable_G5mSSU5lo825Oy8w2pwfoA_IZ9GVppX";
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
 const NIVELES = [["7-basico","7° básico"],["8-basico","8° básico"],["1-medio","1° medio"],["2-medio","2° medio"],["3-medio","3° medio"],["4-medio","4° medio"]];
-const nivelNombre = s => (NIVELES.find(n => n[0] === s) || [s, s])[1];
+const nombresNivel = {};
+const nivelNombre = s => (NIVELES.find(n => n[0] === s) || [s, nombresNivel[s] || s])[1];
 const LETRAS = ["A","B","C","D","E"];
 const SEMESTRES = ["Primer Semestre","Segundo Semestre","Anual"];
 const HAB_DEF = "Identificar, comprender, aplicar, analizar, evaluar y crear.";
@@ -52,7 +53,7 @@ async function cargarIndice() {
   if (indice) return indice;
   const filas = [];
   for (let desde = 0; ; desde += 1000) {
-    const { data, error } = await sb.from("curriculo_oa").select("asignatura,asignatura_slug,nivel_slug,tipo").range(desde, desde + 999);
+    const { data, error } = await sb.from("curriculo_oa").select("asignatura,asignatura_slug,nivel,nivel_slug,tipo").range(desde, desde + 999);
     if (error) throw error;
     filas.push(...data);
     if (data.length < 1000) break;
@@ -62,6 +63,7 @@ async function cargarIndice() {
     const k = r.asignatura_slug + "|" + r.nivel_slug;
     if (!m.has(k)) m.set(k, { asignatura: r.asignatura, asignatura_slug: r.asignatura_slug, nivel_slug: r.nivel_slug, total: 0 });
     if (r.tipo === "OA") m.get(k).total++;
+    if (r.nivel) nombresNivel[r.nivel_slug] = r.nivel;
   });
   indice = [...m.values()].sort((a, b) => a.asignatura.localeCompare(b.asignatura));
   return indice;
@@ -94,7 +96,8 @@ async function render(vista, arg) {
       <button data-tab="mis" class="${pestaña === "mis" ? "act" : ""}">Mis planificaciones</button>
       <button data-tab="todas" class="${pestaña === "todas" ? "act" : ""}">${yo.rol === "utp" ? "Todas las planificaciones" : "Planificaciones del liceo"}</button>
       ${yo.rol === "utp" ? `<button data-tab="cobertura" class="${pestaña === "cobertura" ? "act" : ""}">Cobertura curricular</button>
-      <button data-tab="docentes" class="${pestaña === "docentes" ? "act" : ""}">Docentes</button>` : ""}
+      <button data-tab="docentes" class="${pestaña === "docentes" ? "act" : ""}">Docentes</button>
+      <button data-tab="curriculo" class="${pestaña === "curriculo" ? "act" : ""}">Currículo</button>` : ""}
     </nav><div id="vista"><p class="muted">Cargando…</p></div>`;
     document.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => { pestaña = b.dataset.tab; render(); });
     const v = document.getElementById("vista");
@@ -102,6 +105,7 @@ async function render(vista, arg) {
     else if (pestaña === "todas") await vTodas(v);
     else if (pestaña === "cobertura") await vCobertura(v);
     else if (pestaña === "docentes") await vDocentes(v);
+    else if (pestaña === "curriculo") await vCurriculo(v);
   } catch (e) {
     console.error(e);
     $app.innerHTML = `<div class="card"><p class="error">Ocurrió un error: ${esc(e.message || e)}</p><button id="reint">Reintentar</button></div>`;
@@ -246,6 +250,42 @@ async function vDocentes(v) {
     const { error } = await sb.from("perfiles").update({ aprobado: b.dataset.v === "1" }).eq("id", b.dataset.apr);
     if (error) alertaVista(v, error.message); else render();
   });
+}
+async function vCurriculo(v) {
+  indice = null;
+  const idx = await cargarIndice();
+  v.innerHTML = `<div class="card"><h2>Currículo cargado</h2>
+    <p class="muted">OA de contenido por asignatura y nivel, tomados de los programas de estudio del Mineduc.</p>
+    <div class="scroll"><table class="list"><tr><th>Asignatura</th><th>Nivel</th><th>OA de contenido</th></tr>
+    ${idx.map(i => `<tr><td>${esc(i.asignatura)}</td><td>${esc(nivelNombre(i.nivel_slug))}</td><td>${i.total}</td></tr>`).join("")}</table></div></div>
+    <div class="card"><h2>Cargar o actualizar currículo</h2>
+    <p class="muted">Sube el archivo <b>curriculo.json</b>. Los OA que ya existen se actualizan (por asignatura, nivel y código) y los nuevos se agregan. Las planificaciones no se modifican.</p>
+    <input type="file" id="fCur" accept=".json,application/json"><p><button class="pri" id="bCargar" disabled>Cargar</button></p><div id="cMsg"></div></div>`;
+  let datos = null;
+  fCur.onchange = async () => {
+    cMsg.textContent = ""; datos = null; bCargar.disabled = true;
+    try {
+      const j = JSON.parse(await fCur.files[0].text());
+      if (!Array.isArray(j) || !j.every(o => o.asignatura_slug && o.nivel_slug && o.codigo && o.texto)) throw new Error("El archivo no tiene el formato esperado.");
+      datos = j; bCargar.disabled = false;
+      cMsg.textContent = `${j.length} objetivos listos para cargar (${j.filter(o => (o.tipo || "OA") === "OA").length} OA de contenido).`;
+    } catch (e) { cMsg.innerHTML = `<span class="error">${esc(e.message)}</span>`; }
+  };
+  bCargar.onclick = async () => {
+    bCargar.disabled = true;
+    const filas = datos.map(d => ({ asignatura: d.asignatura, asignatura_slug: d.asignatura_slug, nivel: d.nivel, nivel_slug: d.nivel_slug, plan: d.plan ?? null,
+      codigo: d.codigo, numero: Number.isInteger(d.numero) ? d.numero : null, letra: d.letra ?? null, tipo: d.tipo || "OA", eje: d.eje ?? null,
+      priorizado: !!d.priorizado, texto: d.texto, indicadores: Array.isArray(d.indicadores) ? d.indicadores : [],
+      unidades: Array.isArray(d.unidades) ? d.unidades.filter(Number.isInteger) : null, fuente_pdf: d.fuente_pdf ?? null }));
+    for (let i = 0; i < filas.length; i += 200) {
+      cMsg.textContent = `Cargando… ${i} de ${filas.length}`;
+      const { error } = await sb.from("curriculo_oa").upsert(filas.slice(i, i + 200), { onConflict: "asignatura_slug,nivel_slug,codigo" });
+      if (error) { cMsg.innerHTML = `<span class="error">Error en el lote ${i / 200 + 1}: ${esc(error.message)}</span>`; bCargar.disabled = false; return; }
+    }
+    Object.keys(cacheCurr).forEach(k => delete cacheCurr[k]);
+    cMsg.textContent = `Listo: ${filas.length} objetivos cargados.`;
+    setTimeout(() => render(), 1500);
+  };
 }
 function alertaVista(v, m) { v.insertAdjacentHTML("afterbegin", `<div class="aviso">${esc(m)}</div>`); }
 
