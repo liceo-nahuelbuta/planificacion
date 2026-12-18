@@ -85,7 +85,7 @@ async function cargarCursos(forzar) {
   cursosCache = data; return data;
 }
 const cursosDe = niv => (cursosCache || []).filter(c => c.nivel_slug === niv || (niv === "3-4-medio" && (c.nivel_slug === "3-medio" || c.nivel_slug === "4-medio")));
-const nombreCurso = c => nivelNombre(c.nivel_slug) + " " + c.nombre;
+const nombreCurso = c => (nivelNombre(c.nivel_slug) + " " + c.nombre).trim();
 const cacheUni = {};
 async function unidadesDe(asig, niv, forzar) {
   const k = asig + "|" + niv;
@@ -337,7 +337,7 @@ async function vCursos(v) {
   v.innerHTML = `<div class="card"><h2>Cursos del liceo</h2>
     <p class="muted">Escribe el nombre propio de cada curso (por ejemplo, Tralcán o Aucán). En la planificación aparece como «2° medio Tralcán». Los docentes eligen el curso de esta lista.</p>
     <div class="grid g2">${NIVELES.map(([k, n]) => `<div class="card" style="margin:0"><h3 style="margin-top:0">${n}</h3>
-      ${cursosDe(k).map(c => `<div class="row" style="margin-bottom:6px"><input value="${esc(c.nombre)}" data-cren="${esc(c.id)}" aria-label="Nombre del curso" style="flex:1"><button class="mini del" data-cdel="${esc(c.id)}">Quitar</button></div>`).join("") || `<p class="muted">Sin cursos todavía.</p>`}
+      ${cursosDe(k).map(c => `<div class="row" style="margin-bottom:6px"><input value="${esc(c.nombre)}" placeholder="(curso único, sin nombre)" data-cren="${esc(c.id)}" aria-label="Nombre del curso" style="flex:1"><button class="mini del" data-cdel="${esc(c.id)}">Quitar</button></div>`).join("") || `<p class="muted">Sin cursos todavía.</p>`}
       <div class="row"><input placeholder="Nombre del curso" data-cnew="${k}" aria-label="Nuevo curso de ${n}" style="flex:1"><button class="mini pri" data-cadd="${k}">Agregar</button></div></div>`).join("")}</div>
     <div id="cuMsg" class="muted" style="margin-top:8px"></div></div>`;
   const msg = t => cuMsg.textContent = t;
@@ -350,11 +350,10 @@ async function vCursos(v) {
   });
   document.querySelectorAll("[data-cren]").forEach(inp => inp.onchange = async () => {
     const nombre = inp.value.trim(), c = cursosCache.find(x => x.id === inp.dataset.cren);
-    if (!nombre) { inp.value = c.nombre; return; }
     const { error } = await sb.from("cursos").update({ nombre }).eq("id", c.id);
     if (error) return msg(error.message);
-    await sb.from("planificaciones").update({ curso: nivelNombre(c.nivel_slug) + " " + nombre }).eq("curso_id", c.id);
-    c.nombre = nombre; msg("Nombre guardado ✓ (las planificaciones de ese curso se actualizaron)");
+    c.nombre = nombre;
+    await sb.from("planificaciones").update({ curso: nombreCurso(c) }).eq("curso_id", c.id); msg("Nombre guardado ✓ (las planificaciones de ese curso se actualizaron)");
   });
   document.querySelectorAll("[data-cdel]").forEach(b => b.onclick = async () => {
     const c = cursosCache.find(x => x.id === b.dataset.cdel);
