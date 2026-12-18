@@ -327,9 +327,19 @@ async function vCurriculo(v) {
       const { error } = await sb.from("curriculo_oa").upsert(filas.slice(i, i + 200), { onConflict: "asignatura_slug,nivel_slug,codigo" });
       if (error) { cMsg.innerHTML = `<span class="error">Error en el lote ${i / 200 + 1}: ${esc(error.message)}</span>`; bCargar.disabled = false; return; }
     }
-    Object.keys(cacheCurr).forEach(k => delete cacheCurr[k]);
-    cMsg.textContent = `Listo: ${filas.length} objetivos cargados.`;
-    setTimeout(() => render(), 1500);
+    // títulos de unidad que trae el archivo -> tabla de unidades (no borra los que ya existen)
+    const tit = new Map();
+    filas.forEach(d => { if (d.unidad_titulos && typeof d.unidad_titulos === "object")
+      Object.entries(d.unidad_titulos).forEach(([n, t]) => { const num = parseInt(n), tt = String(t || "").trim();
+        if (num >= 1 && num <= 12 && tt) { const k = d.asignatura_slug + "|" + d.nivel_slug + "|" + num; if (!tit.has(k) || tt.length > tit.get(k).titulo.length) tit.set(k, { asignatura_slug: d.asignatura_slug, nivel_slug: d.nivel_slug, numero: num, titulo: tt }); } }); });
+    const lt = [...tit.values()];
+    for (let i = 0; i < lt.length; i += 200) {
+      const { error } = await sb.from("unidades_programa").upsert(lt.slice(i, i + 200));
+      if (error) { cMsg.innerHTML = `<span class="error">OA cargados, pero falló la carga de títulos de unidad: ${esc(error.message)}</span>`; return; }
+    }
+    Object.keys(cacheCurr).forEach(k => delete cacheCurr[k]); Object.keys(cacheUni).forEach(k => delete cacheUni[k]);
+    cMsg.textContent = `Listo: ${filas.length} objetivos y ${lt.length} títulos de unidad cargados.`;
+    setTimeout(() => render(), 2500);
   };
 }
 async function vCursos(v) {
