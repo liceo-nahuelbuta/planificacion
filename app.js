@@ -96,8 +96,36 @@ async function unidadesDe(asig, niv, forzar) {
   }
   return cacheUni[k];
 }
+let plazos = null;   // {numero: "YYYY-MM-DD"}
+async function cargarPlazos(forzar) {
+  if (plazos && !forzar) return plazos;
+  const { data, error } = await sb.from("plazos_unidad").select("*").order("numero");
+  if (error) throw error;
+  plazos = Object.fromEntries(data.map(r => [r.numero, r.fecha])); return plazos;
+}
+const hoyISO = () => new Date().toLocaleDateString("sv-SE");
+const fechaCL = f => f ? new Date(f + "T12:00:00").toLocaleDateString("es-CL", { day: "numeric", month: "short" }) : "";
+// estado de entrega de una unidad (p puede ser undefined si no existe planificación)
+function estadoUnidad(p, n) {
+  const lim = plazos?.[n], vencido = lim && hoyISO() > lim;
+  if (p?.entregado_en) {
+    const revisada = p.retro_en && new Date(p.retro_en) >= new Date(p.entregado_en);
+    const tarde = lim && p.entregado_en.slice(0, 10) > lim ? " (fuera de plazo)" : "";
+    if (revisada && p.retro_estado === "aprobada") return { txt: "Aprobada" + tarde, cls: "ok", k: "aprobada" };
+    if (revisada && p.retro_estado === "observada") return { txt: "Con observaciones", cls: "warn", k: "observada" };
+    return { txt: (p.retro_en ? "Reenviada" : "Enviada") + tarde, cls: "info", k: "enviada" };
+  }
+  if (vencido) return { txt: p ? "Atrasada (borrador)" : "Atrasada", cls: "warn", k: "atrasada" };
+  return { txt: p ? "Borrador" : "Sin iniciar", cls: "", k: p ? "borrador" : "vacia" };
+}
+function descargarCSV(nombre, filas) {
+  const csv = "\ufeff" + filas.map(r => r.map(c => { const t = String(c ?? ""); return /[;"\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; }).join(";")).join("\r\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+  a.download = nombre; document.body.appendChild(a); a.click(); a.remove();
+}
 async function listarPlanes(filtro) {
-  let q = sb.from("planificaciones").select("id,docente_id,asignatura,asignatura_slug,nivel_slug,curso_id,curso,semestre,unidad_n,unidad_titulo,filas,actualizado,perfiles(nombre)");
+  let q = sb.from("planificaciones").select("id,docente_id,asignatura,asignatura_slug,nivel_slug,curso_id,curso,semestre,unidad_n,unidad_titulo,filas,actualizado,entregado_en,retro_estado,retro_en,perfiles(nombre)");
   if (filtro?.docente) q = q.eq("docente_id", filtro.docente);
   const { data, error } = await q.order("curso").order("asignatura").order("unidad_n");
   if (error) throw error;
@@ -114,7 +142,8 @@ async function render(vista, arg) {
     $app.innerHTML = `<nav class="tabs">
       <button data-tab="mis" class="${pestaña === "mis" ? "act" : ""}">Mis planificaciones</button>
       <button data-tab="todas" class="${pestaña === "todas" ? "act" : ""}">${yo.rol === "utp" ? "Todas las planificaciones" : "Planificaciones del liceo"}</button>
-      ${yo.rol === "utp" ? `<button data-tab="cobertura" class="${pestaña === "cobertura" ? "act" : ""}">Cobertura curricular</button>
+      ${yo.rol === "utp" ? `<button data-tab="seguimiento" class="${pestaña === "seguimiento" ? "act" : ""}">Seguimiento</button>
+      <button data-tab="cobertura" class="${pestaña === "cobertura" ? "act" : ""}">Cobertura curricular</button>
       <button data-tab="docentes" class="${pestaña === "docentes" ? "act" : ""}">Docentes</button>
       <button data-tab="cursos" class="${pestaña === "cursos" ? "act" : ""}">Cursos</button>
       <button data-tab="curriculo" class="${pestaña === "curriculo" ? "act" : ""}">Currículo</button>` : ""}
@@ -123,6 +152,7 @@ async function render(vista, arg) {
     const v = document.getElementById("vista");
     if (pestaña === "mis") await vMis(v);
     else if (pestaña === "todas") await vTodas(v);
+    else if (pestaña === "seguimiento") await vSeguimiento(v);
     else if (pestaña === "cobertura") await vCobertura(v);
     else if (pestaña === "docentes") await vDocentes(v);
     else if (pestaña === "cursos") await vCursos(v);
@@ -210,7 +240,7 @@ function tablaPlanes(lista, conDocente) {
 const enlazarAbrir = () => document.querySelectorAll("[data-abrir]").forEach(b => b.onclick = () => render("editar", b.dataset.abrir));
 
 async function vMis(v) {
-  const mis = await listarPlanes({ docente: yo.id });
+  const [mis] = await Promise.all([listarPlanes({ docente: yo.id }), cargarPlazos()]);
   const grupos = new Map();
   mis.forEach(p => { const k = p.asignatura_slug + "|" + p.nivel_slug + "|" + (p.curso_id || p.curso); if (!grupos.has(k)) grupos.set(k, []); grupos.get(k).push(p); });
   const tarjetas = [];
@@ -222,10 +252,12 @@ async function vMis(v) {
     const casillas = nums.map(n => {
       const t = unis.find(u => u.numero === n)?.titulo || "";
       const ps = l.filter(p => parseInt(p.unidad_n) === n);
-      if (!ps.length) return `<div class="uni vacia"><div class="un">Unidad ${n}</div><div class="ut">${esc(t)}</div>
-        <button class="mini" data-crear='${esc(JSON.stringify({ asignatura_slug: p0.asignatura_slug, asignatura: p0.asignatura, nivel_slug: p0.nivel_slug, curso_id: p0.curso_id, curso: p0.curso, unidad_n: String(n), unidad_titulo: t }))}'>+ Planificar</button></div>`;
+      const plazo = plazos[n] ? `<div class="muted">Entrega: ${fechaCL(plazos[n])}</div>` : "";
+      if (!ps.length) { const e = estadoUnidad(null, n); return `<div class="uni vacia"><div class="un">Unidad ${n}</div><div class="ut">${esc(t)}</div>${plazo}${e.k === "atrasada" ? `<span class="pill warn">${e.txt}</span>` : ""}
+        <button class="mini" data-crear='${esc(JSON.stringify({ asignatura_slug: p0.asignatura_slug, asignatura: p0.asignatura, nivel_slug: p0.nivel_slug, curso_id: p0.curso_id, curso: p0.curso, unidad_n: String(n), unidad_titulo: t }))}'>+ Planificar</button></div>`; }
       return ps.map(p => { const tot = p.filas.length, ok = p.filas.filter(f => f.abordado).length;
-        return `<div class="uni"><div class="un">Unidad ${n}</div><div class="ut">${esc(p.unidad_titulo || t)}</div>
+        const e = estadoUnidad(p, n);
+        return `<div class="uni"><div class="un">Unidad ${n} <span class="pill ${e.cls}">${e.txt}</span></div><div class="ut">${esc(p.unidad_titulo || t)}</div>${plazo}
         <div class="muted">${tot} OA · ${sumaHoras(p.filas)} h · <span class="pill ${ok === tot && tot ? "ok" : ""}">${ok}/${tot} abordados</span></div>
         <button class="mini pri" data-abrir="${esc(p.id)}">Abrir</button></div>`; }).join("");
     }).join("") + sinNum.map(p => `<div class="uni"><div class="un">Unidad ${esc(p.unidad_n || "?")}</div><div class="ut">${esc(p.unidad_titulo)}</div><button class="mini pri" data-abrir="${esc(p.id)}">Abrir</button></div>`).join("");
@@ -265,11 +297,47 @@ async function vCobertura(v) {
     const pc = total ? Math.min(100, Math.round(ok.size * 100 / total)) : 0;
     return { curso: l[0].curso, asig: l[0].asignatura, plan: plan.size, ok: ok.size, total, pc, docentes: [...new Set(l.map(p => p.perfiles?.nombre))].join(", ") };
   }).sort((a, b) => (a.curso + a.asig).localeCompare(b.curso + b.asig));
-  v.innerHTML = `<div class="card"><h2>Cobertura curricular</h2>
+  v.innerHTML = `<div class="card"><div class="row"><h2 style="margin:0;flex:1">Cobertura curricular</h2>${filas.length ? `<button id="bXls">Descargar Excel (CSV)</button>` : ""}</div>
    <p class="muted">Por curso y asignatura: OA del programa (sin contar OA de habilidades y actitudes) incluidos en alguna unidad y marcados como abordados.</p>
    ${filas.length ? `<div class="scroll"><table class="list"><tr><th>Curso</th><th>Asignatura</th><th>Docente(s)</th><th>OA planificados</th><th>OA abordados</th><th>Cobertura</th></tr>
    ${filas.map(f => `<tr><td>${esc(f.curso)}</td><td>${esc(f.asig)}</td><td>${esc(f.docentes)}</td><td>${f.plan}/${f.total}</td><td>${f.ok}/${f.total}</td>
    <td><span class="bar"><div style="width:${f.pc}%"></div></span> ${f.pc}%</td></tr>`).join("")}</table></div>` : `<p class="muted">Sin planificaciones todavía.</p>`}</div>`;
+  const bX = document.getElementById("bXls");
+  if (bX) bX.onclick = () => descargarCSV(`cobertura-curricular-${hoyISO()}.csv`, [["Curso", "Asignatura", "Docente(s)", "OA planificados", "OA abordados", "OA del programa", "Cobertura (%)"],
+    ...filas.map(f => [f.curso, f.asig, f.docentes, f.plan, f.ok, f.total, f.pc])]);
+}
+async function vSeguimiento(v) {
+  const [ps] = await Promise.all([listarPlanes(), cargarPlazos(true)]);
+  const maxU = Math.max(4, ...Object.keys(plazos).map(Number), ...ps.map(p => parseInt(p.unidad_n) || 0));
+  const nums = Array.from({ length: maxU }, (_, i) => i + 1);
+  const grupos = new Map();
+  ps.forEach(p => { const k = p.docente_id + "|" + p.asignatura_slug + "|" + (p.curso_id || p.curso); if (!grupos.has(k)) grupos.set(k, []); grupos.get(k).push(p); });
+  const filas = [...grupos.values()].map(l => ({ docente: l[0].perfiles?.nombre || "", curso: l[0].curso, asig: l[0].asignatura,
+    celdas: nums.map(n => { const p = l.find(x => parseInt(x.unidad_n) === n); return { p, e: estadoUnidad(p, n) }; }) }))
+    .sort((a, b) => (a.docente + a.curso + a.asig).localeCompare(b.docente + b.curso + b.asig));
+  const cuenta = k => filas.reduce((s, f) => s + f.celdas.filter(c => c.e.k === k).length, 0);
+  v.innerHTML = `<div class="card"><h2>Fechas de entrega por unidad</h2>
+    <p class="muted">Rigen para todas las asignaturas. Si una unidad no se ha enviado a UTP al pasar la fecha, aparece como atrasada.</p>
+    <div class="row" style="flex-wrap:wrap;gap:12px">${nums.map(n => `<div><label for="pz${n}">Unidad ${n}</label><input type="date" id="pz${n}" data-pz="${n}" value="${esc(plazos[n] || "")}"></div>`).join("")}
+    <div style="align-self:flex-end"><button class="pri" id="bPz">Guardar fechas</button> <span id="pzMsg" class="muted"></span></div></div></div>
+    <div class="card"><div class="row"><h2 style="margin:0;flex:1">Estado de las planificaciones</h2>${filas.length ? `<button id="bXls">Descargar Excel (CSV)</button>` : ""}</div>
+    <p><span class="pill warn">Atrasadas: ${cuenta("atrasada")}</span> <span class="pill info">Por revisar: ${cuenta("enviada")}</span> <span class="pill warn">Con observaciones: ${cuenta("observada")}</span> <span class="pill ok">Aprobadas: ${cuenta("aprobada")}</span></p>
+    ${filas.length ? `<div class="scroll"><table class="list"><tr><th>Docente</th><th>Curso</th><th>Asignatura</th>${nums.map(n => `<th>Unidad ${n}${plazos[n] ? `<br><small class="muted">${fechaCL(plazos[n])}</small>` : ""}</th>`).join("")}</tr>
+    ${filas.map(f => `<tr><td>${esc(f.docente)}</td><td>${esc(f.curso)}</td><td>${esc(f.asig)}</td>${f.celdas.map(c => `<td>${c.p ? `<button class="mini" data-abrir="${esc(c.p.id)}">${c.e.txt}</button>` : `<span class="pill ${c.e.cls}">${c.e.txt}</span>`}</td>`).join("")}</tr>`).join("")}
+    </table></div>` : `<p class="muted">Aún no hay planificaciones.</p>`}
+    <p class="muted">Cada fila es una asignatura y curso que un docente ya comenzó a planificar. Presiona un estado para abrir la planificación y dejar retroalimentación.</p></div>`;
+  enlazarAbrir();
+  bPz.onclick = async () => {
+    const filasPz = [], borrar = [];
+    document.querySelectorAll("[data-pz]").forEach(i => i.value ? filasPz.push({ numero: +i.dataset.pz, fecha: i.value }) : borrar.push(+i.dataset.pz));
+    let r = filasPz.length ? await sb.from("plazos_unidad").upsert(filasPz) : { error: null };
+    if (!r.error && borrar.length) r = await sb.from("plazos_unidad").delete().in("numero", borrar);
+    if (r.error) { pzMsg.textContent = r.error.message; return; }
+    render();
+  };
+  const bX = document.getElementById("bXls");
+  if (bX) bX.onclick = () => descargarCSV(`seguimiento-unidades-${hoyISO()}.csv`, [["Docente", "Curso", "Asignatura", ...nums.map(n => "Unidad " + n)],
+    ...filas.map(f => [f.docente, f.curso, f.asig, ...f.celdas.map(c => c.e.txt)])]);
 }
 async function vDocentes(v) {
   const { data, error } = await sb.from("perfiles").select("*").order("aprobado").order("nombre");
@@ -398,7 +466,7 @@ function alertaVista(v, m) { v.insertAdjacentHTML("afterbegin", `<div class="avi
 // ---------- editor de unidad ----------
 async function vEditor(id) {
   $app.innerHTML = `<p class="muted">Cargando planificación…</p>`;
-  const [idx] = await Promise.all([cargarIndice(), cargarCursos()]);
+  const [idx] = await Promise.all([cargarIndice(), cargarCursos(), cargarPlazos()]);
   let p;
   if (id && typeof id === "string") {
     const { data, error } = await sb.from("planificaciones").select("*,perfiles(nombre)").eq("id", id).single();
@@ -430,7 +498,10 @@ async function vEditor(id) {
     $app.innerHTML = `
     <div class="card noprint"><div class="row">
       <button id="bVolver">← Volver</button><span style="flex:1"></span>
+      ${p.id ? `<span class="pill ${estadoUnidad(p, parseInt(p.unidad_n)).cls}">${estadoUnidad(p, parseInt(p.unidad_n)).txt}</span>` : ""}
+      ${plazos[parseInt(p.unidad_n)] ? `<span class="muted">Entrega: ${fechaCL(plazos[parseInt(p.unidad_n)])}</span>` : ""}
       ${puedeEditar ? `<button class="pri" id="bGuardar">Guardar</button>` : ""}
+      ${puedeEditar && p.docente_id === yo.id ? `<button class="pri" id="bEnviar">${p.entregado_en ? "Reenviar a UTP" : "Enviar a UTP"}</button>` : ""}
       <button id="bImprimir">Imprimir (horizontal)</button>
       ${puedeEditar && p.id ? `<button class="del" id="bBorrar">Eliminar</button>` : ""}
       <span id="msg" class="muted"></span></div>
@@ -451,8 +522,24 @@ async function vEditor(id) {
         ${yo.rol === "utp" ? `<div style="grid-column:span 2"><label for="eDoc">Docente responsable</label><select id="eDoc">${docentes.map(d => `<option value="${esc(d.id)}" ${d.id === p.docente_id ? "selected" : ""}>${esc(d.nombre)}</option>`).join("")}</select></div>` : ""}
       </div>
     </div>
+    ${retroCard()}
     <div class="card hoja-wrap"><div class="hoja">${hoja(usados)}</div></div>`;
     enlazar();
+  }
+
+  function retroCard() {
+    if (!p.id) return "";
+    const esUtp = yo.rol === "utp";
+    if (!esUtp && !p.retro_en) return "";
+    const est = { "": "Sin estado", aprobada: "Aprobada", observada: "Con observaciones" };
+    return `<div class="card noprint retro"><h2>Retroalimentación UTP</h2>
+      ${p.entregado_en ? `<p class="muted">Enviada a UTP el ${new Date(p.entregado_en).toLocaleString("es-CL", { dateStyle: "medium", timeStyle: "short" })}.</p>` : `<p class="muted">El docente aún no la envía a UTP.</p>`}
+      ${esUtp ? `<div class="grid g4"><div><label for="rEst">Estado</label><select id="rEst">${Object.entries(est).map(([k, t]) => `<option value="${k}" ${p.retro_estado === k ? "selected" : ""}>${t}</option>`).join("")}</select></div></div>
+        <label for="rTxt">Comentarios para el docente</label><textarea id="rTxt" style="min-height:70px">${esc(p.retro)}</textarea>
+        <p><button class="pri" id="bRetro">Guardar retroalimentación</button> <span id="rMsg" class="muted"></span></p>`
+      : `<p><span class="pill ${p.retro_estado === "aprobada" ? "ok" : "warn"}">${est[p.retro_estado]}</span> <span class="muted">${new Date(p.retro_en).toLocaleDateString("es-CL")}</span></p>
+        <div class="foco-print">${esc(p.retro) || "<span class='muted'>Sin comentarios.</span>"}</div>
+        ${p.retro_estado === "observada" ? `<p class="muted">Corrige lo indicado y presiona «Reenviar a UTP».</p>` : ""}`}</div>`;
   }
 
   function hoja(usados) {
@@ -536,6 +623,22 @@ async function vEditor(id) {
     bImprimir.onclick = () => { leer(); dibujar(); setTimeout(() => window.print(), 80); };
     if (!puedeEditar) return;
     bGuardar.onclick = guardar;
+    const bE = document.getElementById("bEnviar");
+    if (bE) bE.onclick = async () => {
+      if (!p.filas.some(f => f.oa)) { document.getElementById("msg").textContent = "Agrega al menos un OA antes de enviar."; return; }
+      if (!(await guardar())) return;
+      const ahora = new Date().toISOString();
+      const { error } = await sb.from("planificaciones").update({ entregado_en: ahora }).eq("id", p.id);
+      if (error) { document.getElementById("msg").textContent = "Error al enviar: " + error.message; return; }
+      p.entregado_en = ahora; dibujar(); document.getElementById("msg").textContent = "Enviada a UTP ✓";
+    };
+    const bR = document.getElementById("bRetro");
+    if (bR) bR.onclick = async () => {
+      const cambios = { retro: rTxt.value, retro_estado: rEst.value, retro_en: new Date().toISOString(), retro_por: yo.id };
+      const { error } = await sb.from("planificaciones").update(cambios).eq("id", p.id);
+      if (error) { rMsg.textContent = error.message; return; }
+      Object.assign(p, cambios); dibujar(); document.getElementById("msg").textContent = "Retroalimentación guardada ✓";
+    };
     const bB = document.getElementById("bBorrar");
     if (bB) bB.onclick = async () => { if (await confirmar("¿Eliminar esta planificación? No se puede deshacer.")) { const { error } = await sb.from("planificaciones").delete().eq("id", p.id); if (error) { msg.textContent = error.message; return; } render(); } };
     eAsig.onchange = async () => {
