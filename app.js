@@ -77,8 +77,27 @@ async function curriculo(asig, niv) {
   }
   return cacheCurr[k];
 }
+let cursosCache = null;
+async function cargarCursos(forzar) {
+  if (cursosCache && !forzar) return cursosCache;
+  const { data, error } = await sb.from("cursos").select("*").order("orden").order("nombre");
+  if (error) throw error;
+  cursosCache = data; return data;
+}
+const cursosDe = niv => (cursosCache || []).filter(c => c.nivel_slug === niv || (niv === "3-4-medio" && (c.nivel_slug === "3-medio" || c.nivel_slug === "4-medio")));
+const nombreCurso = c => nivelNombre(c.nivel_slug) + " " + c.nombre;
+const cacheUni = {};
+async function unidadesDe(asig, niv, forzar) {
+  const k = asig + "|" + niv;
+  if (!cacheUni[k] || forzar) {
+    const { data, error } = await sb.from("unidades_programa").select("numero,titulo").eq("asignatura_slug", asig).eq("nivel_slug", niv).order("numero");
+    if (error) throw error;
+    cacheUni[k] = data.length ? data : [1, 2, 3, 4].map(n => ({ numero: n, titulo: "" }));
+  }
+  return cacheUni[k];
+}
 async function listarPlanes(filtro) {
-  let q = sb.from("planificaciones").select("id,docente_id,asignatura,asignatura_slug,nivel_slug,curso,semestre,unidad_n,unidad_titulo,filas,actualizado,perfiles(nombre)");
+  let q = sb.from("planificaciones").select("id,docente_id,asignatura,asignatura_slug,nivel_slug,curso_id,curso,semestre,unidad_n,unidad_titulo,filas,actualizado,perfiles(nombre)");
   if (filtro?.docente) q = q.eq("docente_id", filtro.docente);
   const { data, error } = await q.order("curso").order("asignatura").order("unidad_n");
   if (error) throw error;
@@ -97,6 +116,7 @@ async function render(vista, arg) {
       <button data-tab="todas" class="${pestaña === "todas" ? "act" : ""}">${yo.rol === "utp" ? "Todas las planificaciones" : "Planificaciones del liceo"}</button>
       ${yo.rol === "utp" ? `<button data-tab="cobertura" class="${pestaña === "cobertura" ? "act" : ""}">Cobertura curricular</button>
       <button data-tab="docentes" class="${pestaña === "docentes" ? "act" : ""}">Docentes</button>
+      <button data-tab="cursos" class="${pestaña === "cursos" ? "act" : ""}">Cursos</button>
       <button data-tab="curriculo" class="${pestaña === "curriculo" ? "act" : ""}">Currículo</button>` : ""}
     </nav><div id="vista"><p class="muted">Cargando…</p></div>`;
     document.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => { pestaña = b.dataset.tab; render(); });
@@ -105,6 +125,7 @@ async function render(vista, arg) {
     else if (pestaña === "todas") await vTodas(v);
     else if (pestaña === "cobertura") await vCobertura(v);
     else if (pestaña === "docentes") await vDocentes(v);
+    else if (pestaña === "cursos") await vCursos(v);
     else if (pestaña === "curriculo") await vCurriculo(v);
   } catch (e) {
     console.error(e);
@@ -190,9 +211,31 @@ const enlazarAbrir = () => document.querySelectorAll("[data-abrir]").forEach(b =
 
 async function vMis(v) {
   const mis = await listarPlanes({ docente: yo.id });
-  v.innerHTML = `<div class="card"><div class="row"><h2 style="margin:0;flex:1">Mis planificaciones</h2><button class="pri" id="bNueva">+ Nueva unidad</button></div></div>
-  <div class="card">${tablaPlanes(mis, false)}</div>`;
+  const grupos = new Map();
+  mis.forEach(p => { const k = p.asignatura_slug + "|" + p.nivel_slug + "|" + (p.curso_id || p.curso); if (!grupos.has(k)) grupos.set(k, []); grupos.get(k).push(p); });
+  const tarjetas = [];
+  for (const l of grupos.values()) {
+    const p0 = l[0];
+    const unis = await unidadesDe(p0.asignatura_slug, p0.nivel_slug);
+    const nums = [...new Set([...unis.map(u => u.numero), ...l.map(p => parseInt(p.unidad_n)).filter(Number.isInteger)])].sort((a, b) => a - b);
+    const sinNum = l.filter(p => !Number.isInteger(parseInt(p.unidad_n)));
+    const casillas = nums.map(n => {
+      const t = unis.find(u => u.numero === n)?.titulo || "";
+      const ps = l.filter(p => parseInt(p.unidad_n) === n);
+      if (!ps.length) return `<div class="uni vacia"><div class="un">Unidad ${n}</div><div class="ut">${esc(t)}</div>
+        <button class="mini" data-crear='${esc(JSON.stringify({ asignatura_slug: p0.asignatura_slug, asignatura: p0.asignatura, nivel_slug: p0.nivel_slug, curso_id: p0.curso_id, curso: p0.curso, unidad_n: String(n), unidad_titulo: t }))}'>+ Planificar</button></div>`;
+      return ps.map(p => { const tot = p.filas.length, ok = p.filas.filter(f => f.abordado).length;
+        return `<div class="uni"><div class="un">Unidad ${n}</div><div class="ut">${esc(p.unidad_titulo || t)}</div>
+        <div class="muted">${tot} OA · ${sumaHoras(p.filas)} h · <span class="pill ${ok === tot && tot ? "ok" : ""}">${ok}/${tot} abordados</span></div>
+        <button class="mini pri" data-abrir="${esc(p.id)}">Abrir</button></div>`; }).join("");
+    }).join("") + sinNum.map(p => `<div class="uni"><div class="un">Unidad ${esc(p.unidad_n || "?")}</div><div class="ut">${esc(p.unidad_titulo)}</div><button class="mini pri" data-abrir="${esc(p.id)}">Abrir</button></div>`).join("");
+    tarjetas.push(`<div class="card"><h3 style="margin:0 0 8px">${esc(p0.asignatura)} · ${esc(p0.curso)}</h3><div class="unis">${casillas}</div></div>`);
+  }
+  v.innerHTML = `<div class="card"><div class="row"><h2 style="margin:0;flex:1">Mis planificaciones</h2><button class="pri" id="bNueva">+ Nueva asignatura o curso</button></div>
+    <p class="muted" style="margin:6px 0 0">Cada asignatura y curso se separa por unidades. Presiona «+ Planificar» en la unidad que quieras preparar.</p></div>
+  ${tarjetas.join("") || `<div class="card"><p class="muted">Aún no tienes planificaciones. Presiona «+ Nueva asignatura o curso» para comenzar con la Unidad 1.</p></div>`}`;
   document.getElementById("bNueva").onclick = () => render("editar", null);
+  document.querySelectorAll("[data-crear]").forEach(b => b.onclick = () => render("editar", { nuevo: JSON.parse(b.dataset.crear) }));
   enlazarAbrir();
 }
 async function vTodas(v) {
@@ -261,6 +304,7 @@ async function vCurriculo(v) {
     <div class="card"><h2>Cargar o actualizar currículo</h2>
     <p class="muted">Sube el archivo <b>curriculo.json</b>. Los OA que ya existen se actualizan (por asignatura, nivel y código) y los nuevos se agregan. Las planificaciones no se modifican.</p>
     <input type="file" id="fCur" accept=".json,application/json"><p><button class="pri" id="bCargar" disabled>Cargar</button></p><div id="cMsg"></div></div>`;
+  await editorUnidades(v, idx);
   let datos = null;
   fCur.onchange = async () => {
     cMsg.textContent = ""; datos = null; bCargar.disabled = true;
@@ -288,20 +332,72 @@ async function vCurriculo(v) {
     setTimeout(() => render(), 1500);
   };
 }
+async function vCursos(v) {
+  await cargarCursos(true);
+  v.innerHTML = `<div class="card"><h2>Cursos del liceo</h2>
+    <p class="muted">Escribe el nombre propio de cada curso (por ejemplo, Tralcán o Aucán). En la planificación aparece como «2° medio Tralcán». Los docentes eligen el curso de esta lista.</p>
+    <div class="grid g2">${NIVELES.map(([k, n]) => `<div class="card" style="margin:0"><h3 style="margin-top:0">${n}</h3>
+      ${cursosDe(k).map(c => `<div class="row" style="margin-bottom:6px"><input value="${esc(c.nombre)}" data-cren="${esc(c.id)}" aria-label="Nombre del curso" style="flex:1"><button class="mini del" data-cdel="${esc(c.id)}">Quitar</button></div>`).join("") || `<p class="muted">Sin cursos todavía.</p>`}
+      <div class="row"><input placeholder="Nombre del curso" data-cnew="${k}" aria-label="Nuevo curso de ${n}" style="flex:1"><button class="mini pri" data-cadd="${k}">Agregar</button></div></div>`).join("")}</div>
+    <div id="cuMsg" class="muted" style="margin-top:8px"></div></div>`;
+  const msg = t => cuMsg.textContent = t;
+  document.querySelectorAll("[data-cadd]").forEach(b => b.onclick = async () => {
+    const inp = document.querySelector(`[data-cnew="${b.dataset.cadd}"]`), nombre = inp.value.trim();
+    if (!nombre) return;
+    const { error } = await sb.from("cursos").insert({ nivel_slug: b.dataset.cadd, nombre, orden: cursosDe(b.dataset.cadd).length });
+    if (error) return msg(/duplicate|unique/i.test(error.message) ? "Ese curso ya existe." : error.message);
+    render();
+  });
+  document.querySelectorAll("[data-cren]").forEach(inp => inp.onchange = async () => {
+    const nombre = inp.value.trim(), c = cursosCache.find(x => x.id === inp.dataset.cren);
+    if (!nombre) { inp.value = c.nombre; return; }
+    const { error } = await sb.from("cursos").update({ nombre }).eq("id", c.id);
+    if (error) return msg(error.message);
+    await sb.from("planificaciones").update({ curso: nivelNombre(c.nivel_slug) + " " + nombre }).eq("curso_id", c.id);
+    c.nombre = nombre; msg("Nombre guardado ✓ (las planificaciones de ese curso se actualizaron)");
+  });
+  document.querySelectorAll("[data-cdel]").forEach(b => b.onclick = async () => {
+    const c = cursosCache.find(x => x.id === b.dataset.cdel);
+    if (!(await confirmar(`¿Quitar el curso ${nombreCurso(c)}? Sus planificaciones se conservan.`))) return;
+    const { error } = await sb.from("cursos").delete().eq("id", c.id);
+    if (error) return msg(error.message);
+    render();
+  });
+}
+async function editorUnidades(v, idx) {
+  const box = document.createElement("div"); box.className = "card";
+  box.innerHTML = `<h2>Títulos de las unidades</h2><p class="muted">Vienen de los programas de estudio. Los que están vacíos no venían en el programa o no se pudieron leer: puedes completarlos o corregirlos aquí.</p>
+    <select id="uProg" aria-label="Programa"><option value="">Elige asignatura y nivel…</option>${idx.map(i => `<option value="${esc(i.asignatura_slug + "|" + i.nivel_slug)}">${esc(i.asignatura)} · ${esc(nivelNombre(i.nivel_slug))}</option>`).join("")}</select>
+    <div id="uLista" style="margin-top:10px"></div>`;
+  v.prepend(box);
+  uProg.onchange = async () => {
+    if (!uProg.value) { uLista.innerHTML = ""; return; }
+    const [a, n] = uProg.value.split("|");
+    const us = (await unidadesDe(a, n, true)).slice();
+    const pinta = () => { uLista.innerHTML = us.map((u, i) => `<div class="row" style="margin-bottom:6px"><b style="width:80px">Unidad ${u.numero}</b><input data-ut="${i}" value="${esc(u.titulo)}" style="flex:1" aria-label="Título unidad ${u.numero}"></div>`).join("")
+      + `<div class="row"><button class="mini" id="uMas">+ Agregar unidad</button><button class="mini pri" id="uGuardar">Guardar títulos</button><span id="uMsg" class="muted"></span></div>`;
+      uMas.onclick = () => { leerU(); us.push({ numero: (us.at(-1)?.numero || 0) + 1, titulo: "" }); pinta(); };
+      uGuardar.onclick = async () => { leerU();
+        const { error } = await sb.from("unidades_programa").upsert(us.map(u => ({ asignatura_slug: a, nivel_slug: n, numero: u.numero, titulo: u.titulo.trim() })));
+        uMsg.textContent = error ? error.message : "Guardado ✓"; if (!error) await unidadesDe(a, n, true); }; };
+    const leerU = () => document.querySelectorAll("[data-ut]").forEach(i => us[+i.dataset.ut].titulo = i.value);
+    pinta();
+  };
+}
 function alertaVista(v, m) { v.insertAdjacentHTML("afterbegin", `<div class="aviso">${esc(m)}</div>`); }
 
 // ---------- editor de unidad ----------
 async function vEditor(id) {
   $app.innerHTML = `<p class="muted">Cargando planificación…</p>`;
-  const idx = await cargarIndice();
+  const [idx] = await Promise.all([cargarIndice(), cargarCursos()]);
   let p;
-  if (id) {
+  if (id && typeof id === "string") {
     const { data, error } = await sb.from("planificaciones").select("*,perfiles(nombre)").eq("id", id).single();
     if (error) throw error;
     p = data;
   } else {
     p = { id: null, docente_id: yo.id, perfiles: { nombre: yo.nombre }, asignatura_slug: "", nivel_slug: "", asignatura: "", letra: "A", curso: "", semestre: "Primer Semestre",
-          unidad_n: "1", unidad_titulo: "", semanas: "", habilidades: HAB_DEF, dua: DUA_DEF, filas: [] };
+          unidad_n: "1", unidad_titulo: "", semanas: "", habilidades: HAB_DEF, dua: DUA_DEF, filas: [], curso_id: null, ...(id?.nuevo || {}) };
   }
   const puedeEditar = yo.rol === "utp" || p.docente_id === yo.id;
   const ro = puedeEditar ? "" : "disabled";
@@ -310,6 +406,14 @@ async function vEditor(id) {
   const asignaturas = [...new Map(idx.map(i => [i.asignatura_slug, i.asignatura])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
   const nivelesDe = a => idx.filter(i => i.asignatura_slug === a).map(i => i.nivel_slug).sort((x, y) => NIVELES.findIndex(n => n[0] === x) - NIVELES.findIndex(n => n[0] === y));
   let oas = p.asignatura_slug && p.nivel_slug ? await curriculo(p.asignatura_slug, p.nivel_slug) : [];
+  let unis = p.asignatura_slug && p.nivel_slug ? await unidadesDe(p.asignatura_slug, p.nivel_slug) : [];
+  const tituloDe = n => unis.find(u => String(u.numero) === String(n))?.titulo || "";
+  if (!id?.length && !p.unidad_titulo) p.unidad_titulo = tituloDe(p.unidad_n);
+  const cargarPrograma = async () => {
+    oas = p.asignatura_slug && p.nivel_slug ? await curriculo(p.asignatura_slug, p.nivel_slug) : [];
+    unis = p.asignatura_slug && p.nivel_slug ? await unidadesDe(p.asignatura_slug, p.nivel_slug) : [];
+    p.unidad_titulo = tituloDe(p.unidad_n);
+  };
   let sucio = false;
 
   function dibujar() {
@@ -327,10 +431,13 @@ async function vEditor(id) {
       <div class="grid g4">
         <div><label for="eAsig">Asignatura</label><select id="eAsig" ${ro}><option value="">Seleccione…</option>${asignaturas.map(([k, v]) => `<option value="${esc(k)}" ${p.asignatura_slug === k ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></div>
         <div><label for="eNiv">Nivel</label><select id="eNiv" ${ro}><option value="">Seleccione…</option>${(p.asignatura_slug ? nivelesDe(p.asignatura_slug) : []).map(k => `<option value="${k}" ${p.nivel_slug === k ? "selected" : ""}>${nivelNombre(k)}</option>`).join("")}</select></div>
-        <div><label for="eLet">Letra</label><select id="eLet" ${ro}>${LETRAS.map(l => `<option ${p.letra === l ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+        <div><label for="eLet">Curso</label><select id="eLet" ${ro}>${cursosDe(p.nivel_slug).length
+          ? `<option value="">Seleccione…</option>` + cursosDe(p.nivel_slug).map(c => `<option value="${esc(c.id)}" ${p.curso_id === c.id ? "selected" : ""}>${esc(nombreCurso(c))}</option>`).join("")
+          : LETRAS.map(l => `<option value="L:${l}" ${!p.curso_id && p.letra === l ? "selected" : ""}>${p.nivel_slug ? esc(nivelNombre(p.nivel_slug)) + " " : ""}${l}</option>`).join("")}</select></div>
         <div><label for="eSem">Período / semestre</label><select id="eSem" ${ro}>${SEMESTRES.map(s => `<option ${p.semestre === s ? "selected" : ""}>${s}</option>`).join("")}</select></div>
-        <div><label for="eUN">Unidad N.°</label><input id="eUN" value="${esc(p.unidad_n)}" ${ro}></div>
-        <div style="grid-column:span 2"><label for="eUT">Título de la unidad</label><input id="eUT" value="${esc(p.unidad_titulo)}" ${ro}></div>
+        <div><label for="eUN">Unidad</label><select id="eUN" ${ro}>${(unis.length ? unis : [1, 2, 3, 4].map(n => ({ numero: n }))).concat(unis.some(u => String(u.numero) === String(p.unidad_n)) || !p.unidad_n || !unis.length ? [] : [{ numero: p.unidad_n }])
+          .map(u => `<option value="${esc(u.numero)}" ${String(u.numero) === String(p.unidad_n) ? "selected" : ""}>Unidad ${esc(u.numero)}</option>`).join("")}</select></div>
+        <div style="grid-column:span 2"><label for="eUT">Título de la unidad <span class="muted" style="font-weight:400">(se completa según el programa)</span></label><input id="eUT" value="${esc(p.unidad_titulo)}" ${ro}></div>
         <div><label for="eSe">Duración (semanas)</label><input id="eSe" type="number" min="0" value="${esc(p.semanas)}" ${ro}></div>
         ${yo.rol === "utp" ? `<div style="grid-column:span 2"><label for="eDoc">Docente responsable</label><select id="eDoc">${docentes.map(d => `<option value="${esc(d.id)}" ${d.id === p.docente_id ? "selected" : ""}>${esc(d.nombre)}</option>`).join("")}</select></div>` : ""}
       </div>
@@ -371,8 +478,8 @@ async function vEditor(id) {
     const porUnidad = new Map();
     oas.forEach(o => { const u = (o.unidades && o.unidades.length) ? Math.min(...o.unidades) : 0; if (!porUnidad.has(u)) porUnidad.set(u, []); porUnidad.get(u).push(o); });
     const opciones = porUnidad.size > 1 || !porUnidad.has(0)
-      ? [...porUnidad.keys()].sort((a, b) => (a || 99) - (b || 99)).map(u => { const l = porUnidad.get(u); const t = u ? (l.find(o => o.unidad_titulos?.[u])?.unidad_titulos?.[u] || "") : "";
-          return `<optgroup label="${u ? `Unidad ${u}${t ? " · " + esc(t) : ""}` : "Sin unidad asignada"}">${l.map(opt).join("")}</optgroup>`; }).join("")
+      ? [...porUnidad.keys()].sort((a, b) => (String(b) === String(p.unidad_n)) - (String(a) === String(p.unidad_n)) || (a || 99) - (b || 99)).map(u => { const l = porUnidad.get(u); const t = u ? (tituloDe(u) || l.find(o => o.unidad_titulos?.[u])?.unidad_titulos?.[u] || "") : "";
+          return `<optgroup label="${u ? `${String(u) === String(p.unidad_n) ? "▶ ESTA UNIDAD · " : ""}Unidad ${u}${t ? " · " + esc(t) : ""}` : "Sin unidad asignada"}">${l.map(opt).join("")}</optgroup>`; }).join("")
       : oas.map(opt).join("");
     return `<tr>
       <td>${puedeEditar ? `<select class="oaselect screen-only" data-oa="${i}" aria-label="Objetivo de aprendizaje"><option value="">Seleccione OA…</option>${opciones}</select>` : ""}
@@ -388,8 +495,10 @@ async function vEditor(id) {
 
   function leer() {
     if (!puedeEditar) return;
-    p.letra = eLet.value; p.semestre = eSem.value; p.unidad_n = eUN.value; p.unidad_titulo = eUT.value; p.semanas = eSe.value;
-    p.curso = p.nivel_slug ? nivelNombre(p.nivel_slug) + " " + p.letra : "";
+    const c = cursosCache.find(x => x.id === eLet.value);
+    if (c) { p.curso_id = c.id; p.letra = null; p.curso = nombreCurso(c); }
+    else { p.curso_id = null; p.letra = eLet.value.startsWith("L:") ? eLet.value.slice(2) : ""; p.curso = p.nivel_slug && p.letra ? nivelNombre(p.nivel_slug) + " " + p.letra : ""; }
+    p.semestre = eSem.value; p.unidad_n = eUN.value; p.unidad_titulo = eUT.value; p.semanas = eSe.value;
     const h = document.getElementById("eHab"), d = document.getElementById("eDua"), doc = document.getElementById("eDoc");
     if (h) p.habilidades = h.value; if (d) p.dua = d.value;
     if (doc) { p.docente_id = doc.value; p.perfiles = { nombre: doc.selectedOptions[0].textContent }; }
@@ -399,7 +508,8 @@ async function vEditor(id) {
     leer();
     const msg = document.getElementById("msg");
     if (!p.asignatura_slug || !p.nivel_slug) { msg.textContent = "Elige asignatura y nivel."; return false; }
-    const fila = { docente_id: p.docente_id, asignatura_slug: p.asignatura_slug, nivel_slug: p.nivel_slug, asignatura: p.asignatura, letra: p.letra, curso: p.curso,
+    if (!p.curso) { msg.textContent = "Elige el curso."; return false; }
+    const fila = { docente_id: p.docente_id, asignatura_slug: p.asignatura_slug, nivel_slug: p.nivel_slug, asignatura: p.asignatura, letra: p.letra, curso_id: p.curso_id, curso: p.curso,
       semestre: p.semestre, unidad_n: p.unidad_n, unidad_titulo: p.unidad_titulo, semanas: p.semanas, habilidades: p.habilidades, dua: p.dua, filas: p.filas };
     msg.textContent = "Guardando…";
     const r = p.id ? await sb.from("planificaciones").update(fila).eq("id", p.id).select("id").single()
@@ -422,15 +532,17 @@ async function vEditor(id) {
     eAsig.onchange = async () => {
       if (p.filas.length && !(await confirmar("Cambiar la asignatura borrará los OA seleccionados. ¿Continuar?"))) { eAsig.value = p.asignatura_slug; return; }
       leer(); p.asignatura_slug = eAsig.value; p.asignatura = eAsig.value ? eAsig.selectedOptions[0].textContent : "";
-      const nv = nivelesDe(p.asignatura_slug); p.nivel_slug = nv.includes(p.nivel_slug) ? p.nivel_slug : (nv.length === 1 ? nv[0] : "");
-      p.filas = []; oas = p.nivel_slug ? await curriculo(p.asignatura_slug, p.nivel_slug) : []; leer(); sucio = true; dibujar();
+      const nv = nivelesDe(p.asignatura_slug), antes = p.nivel_slug; p.nivel_slug = nv.includes(p.nivel_slug) ? p.nivel_slug : (nv.length === 1 ? nv[0] : "");
+      if (p.nivel_slug !== antes) { p.curso_id = null; p.curso = ""; }
+      p.filas = []; await cargarPrograma(); sucio = true; dibujar();
     };
     eNiv.onchange = async () => {
       if (p.filas.length && !(await confirmar("Cambiar el nivel borrará los OA seleccionados. ¿Continuar?"))) { eNiv.value = p.nivel_slug; return; }
-      p.nivel_slug = eNiv.value; p.filas = []; oas = p.nivel_slug ? await curriculo(p.asignatura_slug, p.nivel_slug) : []; leer(); sucio = true; dibujar();
+      leer(); p.nivel_slug = eNiv.value; p.filas = []; p.curso_id = null; p.curso = ""; await cargarPrograma(); sucio = true; dibujar();
     };
     [eLet, eSem].forEach(el => el.onchange = () => { leer(); sucio = true; dibujar(); });
-    [eUN, eUT, eSe].forEach(el => el.oninput = marcar);
+    eUN.onchange = () => { const antes = tituloDe(p.unidad_n); leer(); if (!p.unidad_titulo || p.unidad_titulo === antes) p.unidad_titulo = tituloDe(p.unidad_n); sucio = true; dibujar(); };
+    [eUT, eSe].forEach(el => el.oninput = marcar);
     const doc = document.getElementById("eDoc"); if (doc) doc.onchange = () => { leer(); sucio = true; dibujar(); };
     ["eHab", "eDua"].forEach(i => { const el = document.getElementById(i); if (el) el.oninput = marcar; });
     const bF = document.getElementById("bFila");

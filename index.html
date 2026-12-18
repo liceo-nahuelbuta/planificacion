@@ -38,6 +38,12 @@ button.del{border-color:var(--rojo);color:var(--rojo)}
 .muted{color:#56645b;font-size:13px}
 .pill{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;background:var(--amarillo-suave);color:#5d5800;border:1px solid #e6dc6a}
 .pill.ok{background:var(--verde-claro);color:var(--verde2);border-color:#b8dcc6}
+.unis{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px}
+.uni{border:1px solid #b8dcc6;border-left:5px solid var(--verde,#057d40);border-radius:8px;padding:10px;display:flex;flex-direction:column;gap:6px;background:#fff}
+.uni.vacia{border-style:dashed;border-left-style:solid;border-left-color:#e6dc6a;background:#fcfcf4}
+.uni .un{font-weight:700;color:var(--verde2,#04602f)}
+.uni .ut{font-size:13px;min-height:18px}
+.uni button{align-self:flex-start}
 table.list{width:100%;border-collapse:collapse;font-size:14px}
 table.list th,table.list td{border-bottom:1px solid #e1e8e3;padding:8px;text-align:left;vertical-align:top}
 table.list th{font-size:12px;color:#56645b;font-weight:600}
