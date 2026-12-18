@@ -125,7 +125,7 @@ function descargarCSV(nombre, filas) {
   a.download = nombre; document.body.appendChild(a); a.click(); a.remove();
 }
 async function listarPlanes(filtro) {
-  let q = sb.from("planificaciones").select("id,docente_id,asignatura,asignatura_slug,nivel_slug,curso_id,curso,semestre,unidad_n,unidad_titulo,filas,actualizado,entregado_en,retro_estado,retro_en,perfiles(nombre)");
+  let q = sb.from("planificaciones").select("id,docente_id,asignatura,asignatura_slug,nivel_slug,curso_id,curso,semestre,unidad_n,unidad_titulo,filas,actualizado,entregado_en,retro_estado,retro_en,perfiles!planificaciones_docente_id_fkey(nombre)");
   if (filtro?.docente) q = q.eq("docente_id", filtro.docente);
   const { data, error } = await q.order("curso").order("asignatura").order("unidad_n");
   if (error) throw error;
@@ -469,7 +469,7 @@ async function vEditor(id) {
   const [idx] = await Promise.all([cargarIndice(), cargarCursos(), cargarPlazos()]);
   let p;
   if (id && typeof id === "string") {
-    const { data, error } = await sb.from("planificaciones").select("*,perfiles(nombre)").eq("id", id).single();
+    const { data, error } = await sb.from("planificaciones").select("*,perfiles!planificaciones_docente_id_fkey(nombre)").eq("id", id).single();
     if (error) throw error;
     p = data;
   } else {
