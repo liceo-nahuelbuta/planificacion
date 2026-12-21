@@ -9,10 +9,10 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 const NIVELES = [["7-basico","7° básico"],["8-basico","8° básico"],["1-medio","1° medio"],["2-medio","2° medio"],["3-medio","3° medio"],["4-medio","4° medio"]];
 const nombresNivel = {};
 // niveles cargados solo como referencia para la Unidad 0 (nivelación); no se planifican
-const SOLO_NIVELACION = { "6-basico": "6° básico" };
-const ORDEN = ["6-basico", ...NIVELES.map(n => n[0])];
+const SOLO_NIVELACION = { "6-basico": "6° básico", "efs-1": "EF y Salud 1 (3°-4° medio)", "efs-2": "EF y Salud 2 (3°-4° medio)" };
+const ORDEN = ["6-basico", ...NIVELES.map(n => n[0]), "efs-1", "efs-2"];
 // asignaturas que el liceo dicta en niveles sin programa propio cargado: usan los OA de otros niveles
-const PRESTADOS = { "educacion-fisica-salud": { "3-medio": ["7-basico", "8-basico", "1-medio", "2-medio"], "4-medio": ["7-basico", "8-basico", "1-medio", "2-medio"] } };
+const PRESTADOS = { "educacion-fisica-salud": { "3-medio": ["efs-1", "efs-2", "7-basico", "8-basico", "1-medio", "2-medio"], "4-medio": ["efs-1", "efs-2", "7-basico", "8-basico", "1-medio", "2-medio"] } };
 const prestado = (a, n) => PRESTADOS[a]?.[n] || null;
 const nivelNombre = s => SOLO_NIVELACION[s] || (NIVELES.find(n => n[0] === s) || [s, nombresNivel[s] || s])[1];
 const LETRAS = ["A","B","C","D","E"];
@@ -581,11 +581,11 @@ async function vEditor(id) {
       <thead><tr>
         <th>OBJETIVO DE APRENDIZAJE (OA)<small>(N.º y formulación oficial)</small></th>
         <th>INDICADORES DE EVALUACIÓN<small>(Totalidad de indicadores del OA que permiten verificar el logro)</small></th>
-        <th>FOCO DE TRABAJO Y ORIENTACIÓN DEL APRENDIZAJE<small>(Desglose del OA en bloques de trabajo: ¿Qué se pretende lograr en clase y cómo se evidencia?)</small></th>
+        <th>ACTIVIDADES PRINCIPALES Y EVALUACIÓN<small>(Experiencias claves de aprendizajes y tipos / ejemplos de evaluación)</small></th>
         <th>HORAS PEDAG.</th></tr></thead>
       <tbody>
       ${p.filas.map((f, i) => fila(f, i, usados)).join("")}
-      ${puedeEditar ? `<tr class="noprint"><td colspan="4"><button id="bFila" ${todos().length ? "" : "disabled"}>+ Agregar OA</button> <span class="muted">${!todos().length ? "Primero elige asignatura y nivel." : prestado(p.asignatura_slug, p.nivel_slug) ? `${esc(p.asignatura)} ${esc(nivelNombre(p.nivel_slug))} usa los OA de 7° básico a 2° medio: elige los que trabajarás en esta unidad.` : !oas.length ? "Primero elige asignatura y nivel." : String(p.unidad_n) === "0" ? (previos.length ? "Unidad 0: elige OA de niveles anteriores que no se alcanzaron a ver." : "Unidad 0: este nivel no tiene niveles anteriores cargados en la plataforma; puedes usar OA del nivel actual.") : "Agrega los OA en el orden en que los trabajarás. ★ = OA priorizado."}</span></td></tr>` : ""}
+      ${puedeEditar ? `<tr class="noprint"><td colspan="4"><button id="bFila" ${todos().length ? "" : "disabled"}>+ Agregar OA</button> <span class="muted">${!todos().length ? "Primero elige asignatura y nivel." : prestado(p.asignatura_slug, p.nivel_slug) ? `${esc(p.asignatura)} ${esc(nivelNombre(p.nivel_slug))} usa los OA de Educación Física y Salud 1 y 2 (plan común electivo) y de 7° básico a 2° medio: elige los que trabajarás en esta unidad.` : !oas.length ? "Primero elige asignatura y nivel." : String(p.unidad_n) === "0" ? (previos.length ? "Unidad 0: elige OA de niveles anteriores que no se alcanzaron a ver." : "Unidad 0: este nivel no tiene niveles anteriores cargados en la plataforma; puedes usar OA del nivel actual.") : "Agrega los OA en el orden en que los trabajarás. ★ = OA priorizado."}</span></td></tr>` : ""}
       <tr class="dua"><td colspan="4"><b>DUA y Codocencia PIE (Decreto 83):</b>
         ${puedeEditar ? `<textarea id="eDua" class="screen-only" style="min-height:50px">${esc(p.dua)}</textarea><span class="print-only" style="display:none">${esc(p.dua)}</span>` : esc(p.dua)}</td></tr>
       </tbody></table>`;
@@ -619,7 +619,7 @@ async function vEditor(id) {
         ${puedeEditar ? `<div class="editbar"><button class="mini" data-up="${i}" aria-label="Subir">↑</button><button class="mini" data-down="${i}" aria-label="Bajar">↓</button><button class="mini del" data-rm="${i}">Quitar</button></div>` : ""}
       </td>
       <td>${oa ? (oa.indicadores?.length ? `<ul class="ind">${oa.indicadores.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : `<span class="muted">El programa no trae indicadores para este OA.</span>`) : ""}</td>
-      <td>${puedeEditar ? `<textarea class="screen-only" data-foco="${i}" placeholder="• Bloque 1 (4 hrs.): …&#10;• Bloque 2 (4 hrs.): …&#10;• Ejemplos de evidencia: …">${esc(f.foco)}</textarea><div class="foco-print print-only" style="display:none">${esc(f.foco)}</div>` : `<div class="foco-print">${esc(f.foco)}</div>`}</td>
+      <td>${puedeEditar ? `<textarea class="screen-only" data-foco="${i}" placeholder="• Actividad clave 1: …&#10;• Actividad clave 2: …&#10;• Evaluación (tipo / ejemplo): …">${esc(f.foco)}</textarea><div class="foco-print print-only" style="display:none">${esc(f.foco)}</div>` : `<div class="foco-print">${esc(f.foco)}</div>`}</td>
       <td class="horas">${puedeEditar ? `<input type="number" min="0" step="1" data-h="${i}" value="${esc(f.horas)}" style="text-align:center" class="screen-only" aria-label="Horas"><div class="print-only" style="display:none">${f.horas ? esc(f.horas) + " hrs." : ""}</div>` : (f.horas ? esc(f.horas) + " hrs." : "")}</td>
     </tr>`;
   }
