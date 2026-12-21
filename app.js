@@ -11,6 +11,9 @@ const nombresNivel = {};
 // niveles cargados solo como referencia para la Unidad 0 (nivelación); no se planifican
 const SOLO_NIVELACION = { "6-basico": "6° básico" };
 const ORDEN = ["6-basico", ...NIVELES.map(n => n[0])];
+// asignaturas que el liceo dicta en niveles sin programa propio cargado: usan los OA de otros niveles
+const PRESTADOS = { "educacion-fisica-salud": { "3-medio": ["7-basico", "8-basico", "1-medio", "2-medio"], "4-medio": ["7-basico", "8-basico", "1-medio", "2-medio"] } };
+const prestado = (a, n) => PRESTADOS[a]?.[n] || null;
 const nivelNombre = s => SOLO_NIVELACION[s] || (NIVELES.find(n => n[0] === s) || [s, nombresNivel[s] || s])[1];
 const LETRAS = ["A","B","C","D","E"];
 const SEMESTRES = ["Primer Semestre","Segundo Semestre","Anual"];
@@ -296,9 +299,10 @@ async function vCobertura(v) {
   ps.forEach(p => { const k = p.curso + "|" + p.asignatura_slug; (grupos[k] ??= []).push(p); });
   const filas = Object.values(grupos).map(l => {
     const ref = idx.find(i => i.asignatura_slug === l[0].asignatura_slug && i.nivel_slug === l[0].nivel_slug);
-    const total = ref ? ref.total : 0;
+    const fuentes = prestado(l[0].asignatura_slug, l[0].nivel_slug);
+    const total = fuentes ? idx.filter(i => i.asignatura_slug === l[0].asignatura_slug && fuentes.includes(i.nivel_slug)).reduce((t, i) => t + i.total, 0) : (ref ? ref.total : 0);
     const plan = new Set(), ok = new Set();
-    l.forEach(p => p.filas.forEach(f => { if (f.oa && (!f.nivel || f.nivel === p.nivel_slug)) { plan.add(f.oa); if (f.abordado) ok.add(f.oa); } }));
+    l.forEach(p => p.filas.forEach(f => { if (f.oa && (!f.nivel || f.nivel === p.nivel_slug || prestado(p.asignatura_slug, p.nivel_slug)?.includes(f.nivel))) { plan.add(f.oa); if (f.abordado) ok.add(f.oa); } }));
     const pc = total ? Math.min(100, Math.round(ok.size * 100 / total)) : 0, pp = total ? Math.min(100, Math.round(plan.size * 100 / total)) : 0;
     return { curso: l[0].curso, asig: l[0].asignatura, plan: plan.size, ok: ok.size, total, pc, pp, docentes: [...new Set(l.map(p => p.perfiles?.nombre))].join(", ") };
   }).sort((a, b) => (a.curso + a.asig).localeCompare(b.curso + b.asig));
@@ -488,7 +492,7 @@ async function vEditor(id) {
   if (yo.rol === "utp") { const { data } = await sb.from("perfiles").select("id,nombre").order("nombre"); docentes = data || []; }
   const asignaturas = [...new Map(idx.filter(i => !SOLO_NIVELACION[i.nivel_slug]).map(i => [i.asignatura_slug, i.asignatura])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
   const nivelesTodos = a => idx.filter(i => i.asignatura_slug === a).map(i => i.nivel_slug).sort((x, y) => ORDEN.indexOf(x) - ORDEN.indexOf(y));
-  const nivelesDe = a => nivelesTodos(a).filter(k => !SOLO_NIVELACION[k]);
+  const nivelesDe = a => [...new Set([...nivelesTodos(a).filter(k => !SOLO_NIVELACION[k]), ...Object.keys(PRESTADOS[a] || {})])].sort((x, y) => ORDEN.indexOf(x) - ORDEN.indexOf(y));
   let oas = p.asignatura_slug && p.nivel_slug ? await curriculo(p.asignatura_slug, p.nivel_slug) : [];
   let unis = p.asignatura_slug && p.nivel_slug ? await unidadesDe(p.asignatura_slug, p.nivel_slug) : [];
   const tituloDe = n => String(n) === "0" ? "Nivelación" : unis.find(u => String(u.numero) === String(n))?.titulo || "";
@@ -496,7 +500,8 @@ async function vEditor(id) {
   let previos = [];   // [{nivel_slug, oas}] del más cercano al más lejano
   const cargarPrevios = async () => {
     const pos = ORDEN.indexOf(p.nivel_slug);
-    const niv = pos > 0 ? nivelesTodos(p.asignatura_slug).filter(k => { const i = ORDEN.indexOf(k); return i >= 0 && i < pos; }).reverse() : [];
+    const fuentes = prestado(p.asignatura_slug, p.nivel_slug);
+    const niv = fuentes ? fuentes.slice() : pos > 0 ? nivelesTodos(p.asignatura_slug).filter(k => { const i = ORDEN.indexOf(k); return i >= 0 && i < pos; }).reverse() : [];
     previos = await Promise.all(niv.map(async k => ({ nivel_slug: k, oas: await curriculo(p.asignatura_slug, k) })));
   };
   const todos = () => oas.concat(...previos.map(x => x.oas));
@@ -580,7 +585,7 @@ async function vEditor(id) {
         <th>HORAS PEDAG.</th></tr></thead>
       <tbody>
       ${p.filas.map((f, i) => fila(f, i, usados)).join("")}
-      ${puedeEditar ? `<tr class="noprint"><td colspan="4"><button id="bFila" ${oas.length ? "" : "disabled"}>+ Agregar OA</button> <span class="muted">${!oas.length ? "Primero elige asignatura y nivel." : String(p.unidad_n) === "0" ? (previos.length ? "Unidad 0: elige OA de niveles anteriores que no se alcanzaron a ver." : "Unidad 0: este nivel no tiene niveles anteriores cargados en la plataforma; puedes usar OA del nivel actual.") : "Agrega los OA en el orden en que los trabajarás. ★ = OA priorizado."}</span></td></tr>` : ""}
+      ${puedeEditar ? `<tr class="noprint"><td colspan="4"><button id="bFila" ${todos().length ? "" : "disabled"}>+ Agregar OA</button> <span class="muted">${!todos().length ? "Primero elige asignatura y nivel." : prestado(p.asignatura_slug, p.nivel_slug) ? `${esc(p.asignatura)} ${esc(nivelNombre(p.nivel_slug))} usa los OA de 7° básico a 2° medio: elige los que trabajarás en esta unidad.` : !oas.length ? "Primero elige asignatura y nivel." : String(p.unidad_n) === "0" ? (previos.length ? "Unidad 0: elige OA de niveles anteriores que no se alcanzaron a ver." : "Unidad 0: este nivel no tiene niveles anteriores cargados en la plataforma; puedes usar OA del nivel actual.") : "Agrega los OA en el orden en que los trabajarás. ★ = OA priorizado."}</span></td></tr>` : ""}
       <tr class="dua"><td colspan="4"><b>DUA y Codocencia PIE (Decreto 83):</b>
         ${puedeEditar ? `<textarea id="eDua" class="screen-only" style="min-height:50px">${esc(p.dua)}</textarea><span class="print-only" style="display:none">${esc(p.dua)}</span>` : esc(p.dua)}</td></tr>
       </tbody></table>`;
@@ -597,7 +602,9 @@ async function vEditor(id) {
     const sinU = oas.filter(o => !tieneU(o));
     const etU = o => tieneU(o) ? ` (U${o.unidades.join(", U")})` : "";
     const optU = o => opt(o).replace("</option>", `${esc(etU(o))}</option>`);
-    const opciones = un === 0
+    const opciones = (un === 0 || prestado(p.asignatura_slug, p.nivel_slug)) && !oas.length
+      ? previos.filter(x => x.oas.length).map(x => `<optgroup label="OA de ${esc(nivelNombre(x.nivel_slug))}">${x.oas.map(optU).join("")}</optgroup>`).join("")
+      : un === 0
       ? previos.map(x => `<optgroup label="▶ OA de ${esc(nivelNombre(x.nivel_slug))}">${x.oas.map(optU).join("")}</optgroup>`).join("")
         + `<optgroup label="OA de ${esc(nivelNombre(p.nivel_slug))} (este nivel)">${oas.map(optU).join("")}</optgroup>`
       : (deEsta.length || otros.length)
