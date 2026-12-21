@@ -250,7 +250,7 @@ async function vMis(v) {
     const nums = [...new Set([...unis.map(u => u.numero), ...l.map(p => parseInt(p.unidad_n)).filter(Number.isInteger)])].sort((a, b) => a - b);
     const sinNum = l.filter(p => !Number.isInteger(parseInt(p.unidad_n)));
     const casillas = nums.map(n => {
-      const t = unis.find(u => u.numero === n)?.titulo || "";
+      const t = n === 0 ? "Nivelación" : unis.find(u => u.numero === n)?.titulo || "";
       const ps = l.filter(p => parseInt(p.unidad_n) === n);
       const plazo = plazos[n] ? `<div class="muted">Entrega: ${fechaCL(plazos[n])}</div>` : "";
       if (!ps.length) { const e = estadoUnidad(null, n); return `<div class="uni vacia"><div class="un">Unidad ${n}</div><div class="ut">${esc(t)}</div>${plazo}${e.k === "atrasada" ? `<span class="pill warn">${e.txt}</span>` : ""}
@@ -261,7 +261,8 @@ async function vMis(v) {
         <div class="muted">${tot} OA · ${sumaHoras(p.filas)} h · <span class="pill ${ok === tot && tot ? "ok" : ""}">${ok}/${tot} abordados</span></div>
         <button class="mini pri" data-abrir="${esc(p.id)}">Abrir</button></div>`; }).join("");
     }).join("") + sinNum.map(p => `<div class="uni"><div class="un">Unidad ${esc(p.unidad_n || "?")}</div><div class="ut">${esc(p.unidad_titulo)}</div><button class="mini pri" data-abrir="${esc(p.id)}">Abrir</button></div>`).join("");
-    tarjetas.push(`<div class="card"><h3 style="margin:0 0 8px">${esc(p0.asignatura)} · ${esc(p0.curso)}</h3><div class="unis">${casillas}</div></div>`);
+    const b0 = nums.includes(0) ? "" : `<button class="mini" data-crear='${esc(JSON.stringify({ asignatura_slug: p0.asignatura_slug, asignatura: p0.asignatura, nivel_slug: p0.nivel_slug, curso_id: p0.curso_id, curso: p0.curso, unidad_n: "0", unidad_titulo: "Nivelación" }))}'>+ Unidad 0 (nivelación)</button>`;
+    tarjetas.push(`<div class="card"><div class="row" style="margin-bottom:8px"><h3 style="margin:0;flex:1">${esc(p0.asignatura)} · ${esc(p0.curso)}</h3>${b0}</div><div class="unis">${casillas}</div></div>`);
   }
   v.innerHTML = `<div class="card"><div class="row"><h2 style="margin:0;flex:1">Mis planificaciones</h2><button class="pri" id="bNueva">+ Nueva asignatura o curso</button></div>
     <p class="muted" style="margin:6px 0 0">Cada asignatura y curso se separa por unidades. Presiona «+ Planificar» en la unidad que quieras preparar.</p></div>
@@ -293,7 +294,7 @@ async function vCobertura(v) {
     const ref = idx.find(i => i.asignatura_slug === l[0].asignatura_slug && i.nivel_slug === l[0].nivel_slug);
     const total = ref ? ref.total : 0;
     const plan = new Set(), ok = new Set();
-    l.forEach(p => p.filas.forEach(f => { if (f.oa) { plan.add(f.oa); if (f.abordado) ok.add(f.oa); } }));
+    l.forEach(p => p.filas.forEach(f => { if (f.oa && (!f.nivel || f.nivel === p.nivel_slug)) { plan.add(f.oa); if (f.abordado) ok.add(f.oa); } }));
     const pc = total ? Math.min(100, Math.round(ok.size * 100 / total)) : 0;
     return { curso: l[0].curso, asig: l[0].asignatura, plan: plan.size, ok: ok.size, total, pc, docentes: [...new Set(l.map(p => p.perfiles?.nombre))].join(", ") };
   }).sort((a, b) => (a.curso + a.asig).localeCompare(b.curso + b.asig));
@@ -309,7 +310,7 @@ async function vCobertura(v) {
 async function vSeguimiento(v) {
   const [ps] = await Promise.all([listarPlanes(), cargarPlazos(true)]);
   const maxU = Math.max(4, ...Object.keys(plazos).map(Number), ...ps.map(p => parseInt(p.unidad_n) || 0));
-  const nums = Array.from({ length: maxU }, (_, i) => i + 1);
+  const nums = (ps.some(p => String(p.unidad_n) === "0") ? [0] : []).concat(Array.from({ length: maxU }, (_, i) => i + 1));
   const grupos = new Map();
   ps.forEach(p => { const k = p.docente_id + "|" + p.asignatura_slug + "|" + (p.curso_id || p.curso); if (!grupos.has(k)) grupos.set(k, []); grupos.get(k).push(p); });
   const filas = [...grupos.values()].map(l => ({ docente: l[0].perfiles?.nombre || "", curso: l[0].curso, asig: l[0].asignatura,
@@ -318,7 +319,7 @@ async function vSeguimiento(v) {
   const cuenta = k => filas.reduce((s, f) => s + f.celdas.filter(c => c.e.k === k).length, 0);
   v.innerHTML = `<div class="card"><h2>Fechas de entrega por unidad</h2>
     <p class="muted">Rigen para todas las asignaturas. Si una unidad no se ha enviado a UTP al pasar la fecha, aparece como atrasada.</p>
-    <div class="row" style="flex-wrap:wrap;gap:12px">${nums.map(n => `<div><label for="pz${n}">Unidad ${n}</label><input type="date" id="pz${n}" data-pz="${n}" value="${esc(plazos[n] || "")}"></div>`).join("")}
+    <div class="row" style="flex-wrap:wrap;gap:12px">${nums.filter(n => n > 0).map(n => `<div><label for="pz${n}">Unidad ${n}</label><input type="date" id="pz${n}" data-pz="${n}" value="${esc(plazos[n] || "")}"></div>`).join("")}
     <div style="align-self:flex-end"><button class="pri" id="bPz">Guardar fechas</button> <span id="pzMsg" class="muted"></span></div></div></div>
     <div class="card"><div class="row"><h2 style="margin:0;flex:1">Estado de las planificaciones</h2>${filas.length ? `<button id="bXls">Descargar Excel (CSV)</button>` : ""}</div>
     <p><span class="pill warn">Atrasadas: ${cuenta("atrasada")}</span> <span class="pill info">Por revisar: ${cuenta("enviada")}</span> <span class="pill warn">Con observaciones: ${cuenta("observada")}</span> <span class="pill ok">Aprobadas: ${cuenta("aprobada")}</span></p>
@@ -484,11 +485,21 @@ async function vEditor(id) {
   const nivelesDe = a => idx.filter(i => i.asignatura_slug === a).map(i => i.nivel_slug).sort((x, y) => NIVELES.findIndex(n => n[0] === x) - NIVELES.findIndex(n => n[0] === y));
   let oas = p.asignatura_slug && p.nivel_slug ? await curriculo(p.asignatura_slug, p.nivel_slug) : [];
   let unis = p.asignatura_slug && p.nivel_slug ? await unidadesDe(p.asignatura_slug, p.nivel_slug) : [];
-  const tituloDe = n => unis.find(u => String(u.numero) === String(n))?.titulo || "";
+  const tituloDe = n => String(n) === "0" ? "Nivelación" : unis.find(u => String(u.numero) === String(n))?.titulo || "";
+  // Unidad 0 (nivelación): OA de los niveles anteriores de la misma asignatura
+  let previos = [];   // [{nivel_slug, oas}] del más cercano al más lejano
+  const cargarPrevios = async () => {
+    const pos = NIVELES.findIndex(n => n[0] === p.nivel_slug);
+    const niv = pos > 0 ? nivelesDe(p.asignatura_slug).filter(k => { const i = NIVELES.findIndex(n => n[0] === k); return i >= 0 && i < pos; }).reverse() : [];
+    previos = await Promise.all(niv.map(async k => ({ nivel_slug: k, oas: await curriculo(p.asignatura_slug, k) })));
+  };
+  const todos = () => oas.concat(...previos.map(x => x.oas));
+  if (p.asignatura_slug && p.nivel_slug) await cargarPrevios();
   if (!id?.length && !p.unidad_titulo) p.unidad_titulo = tituloDe(p.unidad_n);
   const cargarPrograma = async () => {
     oas = p.asignatura_slug && p.nivel_slug ? await curriculo(p.asignatura_slug, p.nivel_slug) : [];
     unis = p.asignatura_slug && p.nivel_slug ? await unidadesDe(p.asignatura_slug, p.nivel_slug) : [];
+    await cargarPrevios();
     p.unidad_titulo = tituloDe(p.unidad_n);
   };
   let sucio = false;
@@ -515,7 +526,7 @@ async function vEditor(id) {
           ? `<option value="">Seleccione…</option>` + cursosDe(p.nivel_slug).map(c => `<option value="${esc(c.id)}" ${p.curso_id === c.id ? "selected" : ""}>${esc(nombreCurso(c))}</option>`).join("")
           : LETRAS.map(l => `<option value="L:${l}" ${!p.curso_id && p.letra === l ? "selected" : ""}>${p.nivel_slug ? esc(nivelNombre(p.nivel_slug)) + " " : ""}${l}</option>`).join("")}</select></div>
         <div><label for="eSem">Período / semestre</label><select id="eSem" ${ro}>${SEMESTRES.map(s => `<option ${p.semestre === s ? "selected" : ""}>${s}</option>`).join("")}</select></div>
-        <div><label for="eUN">Unidad</label><select id="eUN" ${ro}>${(unis.length ? unis : [1, 2, 3, 4].map(n => ({ numero: n }))).concat(unis.some(u => String(u.numero) === String(p.unidad_n)) || !p.unidad_n || !unis.length ? [] : [{ numero: p.unidad_n }])
+        <div><label for="eUN">Unidad</label><select id="eUN" ${ro}><option value="0" ${String(p.unidad_n) === "0" ? "selected" : ""}>Unidad 0 · Nivelación</option>${(unis.length ? unis : [1, 2, 3, 4].map(n => ({ numero: n }))).concat(unis.some(u => String(u.numero) === String(p.unidad_n)) || !p.unidad_n || !unis.length ? [] : [{ numero: p.unidad_n }])
           .map(u => `<option value="${esc(u.numero)}" ${String(u.numero) === String(p.unidad_n) ? "selected" : ""}>Unidad ${esc(u.numero)}</option>`).join("")}</select></div>
         <div style="grid-column:span 2"><label for="eUT">Título de la unidad <span class="muted" style="font-weight:400">(se completa según el programa)</span></label><input id="eUT" value="${esc(p.unidad_titulo)}" ${ro}></div>
         <div><label for="eSe">Duración (semanas)</label><input id="eSe" type="number" min="0" value="${esc(p.semanas)}" ${ro}></div>
@@ -562,14 +573,15 @@ async function vEditor(id) {
         <th>HORAS PEDAG.</th></tr></thead>
       <tbody>
       ${p.filas.map((f, i) => fila(f, i, usados)).join("")}
-      ${puedeEditar ? `<tr class="noprint"><td colspan="4"><button id="bFila" ${oas.length ? "" : "disabled"}>+ Agregar OA</button> <span class="muted">${oas.length ? "Agrega los OA en el orden en que los trabajarás. ★ = OA priorizado." : "Primero elige asignatura y nivel."}</span></td></tr>` : ""}
+      ${puedeEditar ? `<tr class="noprint"><td colspan="4"><button id="bFila" ${oas.length ? "" : "disabled"}>+ Agregar OA</button> <span class="muted">${!oas.length ? "Primero elige asignatura y nivel." : String(p.unidad_n) === "0" ? (previos.length ? "Unidad 0: elige OA de niveles anteriores que no se alcanzaron a ver." : "Unidad 0: este nivel no tiene niveles anteriores cargados en la plataforma; puedes usar OA del nivel actual.") : "Agrega los OA en el orden en que los trabajarás. ★ = OA priorizado."}</span></td></tr>` : ""}
       <tr class="dua"><td colspan="4"><b>DUA y Codocencia PIE (Decreto 83):</b>
         ${puedeEditar ? `<textarea id="eDua" class="screen-only" style="min-height:50px">${esc(p.dua)}</textarea><span class="print-only" style="display:none">${esc(p.dua)}</span>` : esc(p.dua)}</td></tr>
       </tbody></table>`;
   }
 
   function fila(f, i, usados) {
-    const oa = oas.find(o => o.codigo === f.oa);
+    const oa = todos().find(o => o.codigo === f.oa);
+    const ajeno = oa && oa.nivel_slug !== p.nivel_slug;
     const opt = o => `<option value="${esc(o.codigo)}" ${o.codigo === f.oa ? "selected" : ""} ${usados.has(o.codigo) && o.codigo !== f.oa ? "disabled" : ""}>${esc(corto(o.codigo))}${o.priorizado ? " ★" : ""} – ${esc(o.texto.split("\n")[0].slice(0, 80))}${o.texto.length > 80 ? "…" : ""}</option>`;
     // OA de la unidad elegida primero (un OA puede pertenecer a varias unidades), luego el resto del programa
     const un = parseInt(p.unidad_n), tieneU = o => Array.isArray(o.unidades) && o.unidades.length;
@@ -578,14 +590,17 @@ async function vEditor(id) {
     const sinU = oas.filter(o => !tieneU(o));
     const etU = o => tieneU(o) ? ` (U${o.unidades.join(", U")})` : "";
     const optU = o => opt(o).replace("</option>", `${esc(etU(o))}</option>`);
-    const opciones = (deEsta.length || otros.length)
+    const opciones = un === 0
+      ? previos.map(x => `<optgroup label="▶ OA de ${esc(nivelNombre(x.nivel_slug))}">${x.oas.map(optU).join("")}</optgroup>`).join("")
+        + `<optgroup label="OA de ${esc(nivelNombre(p.nivel_slug))} (este nivel)">${oas.map(optU).join("")}</optgroup>`
+      : (deEsta.length || otros.length)
       ? (deEsta.length ? `<optgroup label="▶ Unidad ${un}${tituloDe(un) ? " · " + esc(tituloDe(un)) : ""} (${deEsta.length} OA)">${deEsta.map(opt).join("")}</optgroup>` : "")
         + (otros.length ? `<optgroup label="Otros OA del programa">${otros.map(optU).join("")}</optgroup>` : "")
         + (sinU.length ? `<optgroup label="OA sin unidad asignada en el programa">${sinU.map(opt).join("")}</optgroup>` : "")
       : oas.map(opt).join("");
     return `<tr>
       <td>${puedeEditar ? `<select class="oaselect screen-only" data-oa="${i}" aria-label="Objetivo de aprendizaje"><option value="">Seleccione OA…</option>${opciones}</select>` : ""}
-        ${oa ? `<div class="oa-cod">${esc(corto(oa.codigo))}${oa.unidades?.length ? ` <span class="muted" style="font-weight:400">· U${oa.unidades.join(", U")}</span>` : ""}${oa.eje ? ` <span class="muted" style="font-weight:400">· ${esc(oa.eje)}</span>` : ""}</div><div class="oa-txt">${esc(oa.texto)}</div>` : (f.oa ? `<div class="oa-cod">${esc(f.oa)}</div>` : "")}
+        ${oa ? `<div class="oa-cod">${esc(corto(oa.codigo))}${ajeno ? ` <span class="pill info">${esc(nivelNombre(oa.nivel_slug))}</span>` : ""}${oa.unidades?.length ? ` <span class="muted" style="font-weight:400">· U${oa.unidades.join(", U")}</span>` : ""}${oa.eje ? ` <span class="muted" style="font-weight:400">· ${esc(oa.eje)}</span>` : ""}</div><div class="oa-txt">${esc(oa.texto)}</div>` : (f.oa ? `<div class="oa-cod">${esc(f.oa)}</div>` : "")}
         <label class="check"><input type="checkbox" data-ok="${i}" ${f.abordado ? "checked" : ""} ${puedeEditar ? "" : "disabled"}> OA abordado</label>
         ${puedeEditar ? `<div class="editbar"><button class="mini" data-up="${i}" aria-label="Subir">↑</button><button class="mini" data-down="${i}" aria-label="Bajar">↓</button><button class="mini del" data-rm="${i}">Quitar</button></div>` : ""}
       </td>
@@ -665,7 +680,8 @@ async function vEditor(id) {
     ["eHab", "eDua"].forEach(i => { const el = document.getElementById(i); if (el) el.oninput = marcar; });
     const bF = document.getElementById("bFila");
     if (bF) bF.onclick = () => { leer(); p.filas.push({ oa: "", foco: "", horas: "", abordado: false }); sucio = true; dibujar(); };
-    document.querySelectorAll("[data-oa]").forEach(s => s.onchange = () => { leer(); p.filas[+s.dataset.oa].oa = s.value; sucio = true; dibujar(); });
+    document.querySelectorAll("[data-oa]").forEach(s => s.onchange = () => { leer(); const f = p.filas[+s.dataset.oa], o = todos().find(x => x.codigo === s.value);
+      f.oa = s.value; if (o && o.nivel_slug !== p.nivel_slug) f.nivel = o.nivel_slug; else delete f.nivel; sucio = true; dibujar(); });
     document.querySelectorAll("[data-foco]").forEach(t => t.oninput = () => { p.filas[+t.dataset.foco].foco = t.value; marcar(); });
     document.querySelectorAll("[data-h]").forEach(t => t.oninput = () => { p.filas[+t.dataset.h].horas = t.value; totH.textContent = sumaHoras(p.filas); marcar(); });
     document.querySelectorAll("[data-ok]").forEach(t => t.onchange = async () => {
