@@ -142,10 +142,11 @@ async function render(vista, arg) {
     if (!yo) return vLogin();
     if (!yo.aprobado && yo.rol !== "utp") return vPendiente();
     if (vista === "editar") return await vEditor(arg);
+    if (yo.rol !== "utp" && pestaña !== "mis") pestaña = "mis";
     $app.innerHTML = `<nav class="tabs">
       <button data-tab="mis" class="${pestaña === "mis" ? "act" : ""}">Mis planificaciones</button>
-      <button data-tab="todas" class="${pestaña === "todas" ? "act" : ""}">${yo.rol === "utp" ? "Todas las planificaciones" : "Planificaciones del liceo"}</button>
-      ${yo.rol === "utp" ? `<button data-tab="seguimiento" class="${pestaña === "seguimiento" ? "act" : ""}">Seguimiento</button>
+      ${yo.rol === "utp" ? `<button data-tab="todas" class="${pestaña === "todas" ? "act" : ""}">Todas las planificaciones</button>
+      <button data-tab="seguimiento" class="${pestaña === "seguimiento" ? "act" : ""}">Seguimiento</button>
       <button data-tab="cobertura" class="${pestaña === "cobertura" ? "act" : ""}">Cobertura curricular</button>
       <button data-tab="docentes" class="${pestaña === "docentes" ? "act" : ""}">Docentes</button>
       <button data-tab="cursos" class="${pestaña === "cursos" ? "act" : ""}">Cursos</button>
