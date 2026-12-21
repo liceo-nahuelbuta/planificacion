@@ -8,7 +8,10 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
 const NIVELES = [["7-basico","7° básico"],["8-basico","8° básico"],["1-medio","1° medio"],["2-medio","2° medio"],["3-medio","3° medio"],["4-medio","4° medio"]];
 const nombresNivel = {};
-const nivelNombre = s => (NIVELES.find(n => n[0] === s) || [s, nombresNivel[s] || s])[1];
+// niveles cargados solo como referencia para la Unidad 0 (nivelación); no se planifican
+const SOLO_NIVELACION = { "6-basico": "6° básico" };
+const ORDEN = ["6-basico", ...NIVELES.map(n => n[0])];
+const nivelNombre = s => SOLO_NIVELACION[s] || (NIVELES.find(n => n[0] === s) || [s, nombresNivel[s] || s])[1];
 const LETRAS = ["A","B","C","D","E"];
 const SEMESTRES = ["Primer Semestre","Segundo Semestre","Anual"];
 const HAB_DEF = "Identificar, comprender, aplicar, analizar, evaluar y crear.";
@@ -481,16 +484,17 @@ async function vEditor(id) {
   const ro = puedeEditar ? "" : "disabled";
   let docentes = [];
   if (yo.rol === "utp") { const { data } = await sb.from("perfiles").select("id,nombre").order("nombre"); docentes = data || []; }
-  const asignaturas = [...new Map(idx.map(i => [i.asignatura_slug, i.asignatura])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
-  const nivelesDe = a => idx.filter(i => i.asignatura_slug === a).map(i => i.nivel_slug).sort((x, y) => NIVELES.findIndex(n => n[0] === x) - NIVELES.findIndex(n => n[0] === y));
+  const asignaturas = [...new Map(idx.filter(i => !SOLO_NIVELACION[i.nivel_slug]).map(i => [i.asignatura_slug, i.asignatura])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
+  const nivelesTodos = a => idx.filter(i => i.asignatura_slug === a).map(i => i.nivel_slug).sort((x, y) => ORDEN.indexOf(x) - ORDEN.indexOf(y));
+  const nivelesDe = a => nivelesTodos(a).filter(k => !SOLO_NIVELACION[k]);
   let oas = p.asignatura_slug && p.nivel_slug ? await curriculo(p.asignatura_slug, p.nivel_slug) : [];
   let unis = p.asignatura_slug && p.nivel_slug ? await unidadesDe(p.asignatura_slug, p.nivel_slug) : [];
   const tituloDe = n => String(n) === "0" ? "Nivelación" : unis.find(u => String(u.numero) === String(n))?.titulo || "";
   // Unidad 0 (nivelación): OA de los niveles anteriores de la misma asignatura
   let previos = [];   // [{nivel_slug, oas}] del más cercano al más lejano
   const cargarPrevios = async () => {
-    const pos = NIVELES.findIndex(n => n[0] === p.nivel_slug);
-    const niv = pos > 0 ? nivelesDe(p.asignatura_slug).filter(k => { const i = NIVELES.findIndex(n => n[0] === k); return i >= 0 && i < pos; }).reverse() : [];
+    const pos = ORDEN.indexOf(p.nivel_slug);
+    const niv = pos > 0 ? nivelesTodos(p.asignatura_slug).filter(k => { const i = ORDEN.indexOf(k); return i >= 0 && i < pos; }).reverse() : [];
     previos = await Promise.all(niv.map(async k => ({ nivel_slug: k, oas: await curriculo(p.asignatura_slug, k) })));
   };
   const todos = () => oas.concat(...previos.map(x => x.oas));
