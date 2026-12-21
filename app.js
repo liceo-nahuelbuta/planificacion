@@ -571,11 +571,17 @@ async function vEditor(id) {
   function fila(f, i, usados) {
     const oa = oas.find(o => o.codigo === f.oa);
     const opt = o => `<option value="${esc(o.codigo)}" ${o.codigo === f.oa ? "selected" : ""} ${usados.has(o.codigo) && o.codigo !== f.oa ? "disabled" : ""}>${esc(corto(o.codigo))}${o.priorizado ? " ★" : ""} – ${esc(o.texto.split("\n")[0].slice(0, 80))}${o.texto.length > 80 ? "…" : ""}</option>`;
-    const porUnidad = new Map();
-    oas.forEach(o => { const u = (o.unidades && o.unidades.length) ? Math.min(...o.unidades) : 0; if (!porUnidad.has(u)) porUnidad.set(u, []); porUnidad.get(u).push(o); });
-    const opciones = porUnidad.size > 1 || !porUnidad.has(0)
-      ? [...porUnidad.keys()].sort((a, b) => (String(b) === String(p.unidad_n)) - (String(a) === String(p.unidad_n)) || (a || 99) - (b || 99)).map(u => { const l = porUnidad.get(u); const t = u ? (tituloDe(u) || l.find(o => o.unidad_titulos?.[u])?.unidad_titulos?.[u] || "") : "";
-          return `<optgroup label="${u ? `${String(u) === String(p.unidad_n) ? "▶ ESTA UNIDAD · " : ""}Unidad ${u}${t ? " · " + esc(t) : ""}` : "Sin unidad asignada"}">${l.map(opt).join("")}</optgroup>`; }).join("")
+    // OA de la unidad elegida primero (un OA puede pertenecer a varias unidades), luego el resto del programa
+    const un = parseInt(p.unidad_n), tieneU = o => Array.isArray(o.unidades) && o.unidades.length;
+    const deEsta = oas.filter(o => tieneU(o) && o.unidades.includes(un));
+    const otros = oas.filter(o => tieneU(o) && !o.unidades.includes(un));
+    const sinU = oas.filter(o => !tieneU(o));
+    const etU = o => tieneU(o) ? ` (U${o.unidades.join(", U")})` : "";
+    const optU = o => opt(o).replace("</option>", `${esc(etU(o))}</option>`);
+    const opciones = (deEsta.length || otros.length)
+      ? (deEsta.length ? `<optgroup label="▶ Unidad ${un}${tituloDe(un) ? " · " + esc(tituloDe(un)) : ""} (${deEsta.length} OA)">${deEsta.map(opt).join("")}</optgroup>` : "")
+        + (otros.length ? `<optgroup label="Otros OA del programa">${otros.map(optU).join("")}</optgroup>` : "")
+        + (sinU.length ? `<optgroup label="OA sin unidad asignada en el programa">${sinU.map(opt).join("")}</optgroup>` : "")
       : oas.map(opt).join("");
     return `<tr>
       <td>${puedeEditar ? `<select class="oaselect screen-only" data-oa="${i}" aria-label="Objetivo de aprendizaje"><option value="">Seleccione OA…</option>${opciones}</select>` : ""}
