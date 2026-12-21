@@ -485,7 +485,7 @@ async function vEditor(id) {
   const puedeEditar = yo.rol === "utp" || p.docente_id === yo.id;
   const ro = puedeEditar ? "" : "disabled";
   let docentes = [];
-  if (yo.rol === "utp") { const { data } = await sb.from("perfiles").select("id,nombre,correo").order("nombre"); docentes = data || []; }
+  if (yo.rol === "utp") { const { data } = await sb.from("perfiles").select("id,nombre").order("nombre"); docentes = data || []; }
   const asignaturas = [...new Map(idx.filter(i => !SOLO_NIVELACION[i.nivel_slug]).map(i => [i.asignatura_slug, i.asignatura])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
   const nivelesTodos = a => idx.filter(i => i.asignatura_slug === a).map(i => i.nivel_slug).sort((x, y) => ORDEN.indexOf(x) - ORDEN.indexOf(y));
   const nivelesDe = a => nivelesTodos(a).filter(k => !SOLO_NIVELACION[k]);
@@ -659,8 +659,6 @@ async function vEditor(id) {
       const { error } = await sb.from("planificaciones").update({ entregado_en: ahora }).eq("id", p.id);
       if (error) { document.getElementById("msg").textContent = "Error al enviar: " + error.message; return; }
       p.entregado_en = ahora; dibujar(); document.getElementById("msg").textContent = "Enviada a UTP ✓";
-      const { data: utp } = await sb.rpc("correos_utp");
-      if (utp?.length) enlaceAviso(correo(utp.join(","), "Planificación enviada: " + quien, `Hola,\n\nEnvié a revisión la planificación ${quien}.\nPuedes revisarla en ${sitio}\n\nSaludos,\n${yo.nombre}`), "Avisar a UTP por correo");
     };
     const bC = document.getElementById("bCopiar");
     if (bC) bC.onclick = async () => {
@@ -691,18 +689,12 @@ async function vEditor(id) {
         document.getElementById("msg").textContent = (hechos.length ? "Copiada a: " + hechos.join(", ") + ". " : "") + (saltados.length ? "No se copió a " + saltados.join(", ") + " porque ya tiene esta unidad." : "");
       };
     };
-    const correo = (para, asunto, cuerpo) => `mailto:${para}?subject=${encodeURIComponent(asunto)}&body=${encodeURIComponent(cuerpo)}`;
-    const enlaceAviso = (href, txt) => { const m = document.getElementById("msg"); m.innerHTML = `${esc(m.textContent)} <a href="${esc(href)}" target="_blank" rel="noopener">${esc(txt)}</a>`; };
-    const quien = `${p.asignatura} · ${p.curso} · Unidad ${p.unidad_n}${p.unidad_titulo ? " (" + p.unidad_titulo + ")" : ""}`;
-    const sitio = location.origin + location.pathname;
     const bR = document.getElementById("bRetro");
     if (bR) bR.onclick = async () => {
       const cambios = { retro: rTxt.value, retro_estado: rEst.value, retro_en: new Date().toISOString(), retro_por: yo.id };
       const { error } = await sb.from("planificaciones").update(cambios).eq("id", p.id);
       if (error) { rMsg.textContent = error.message; return; }
       Object.assign(p, cambios); dibujar(); document.getElementById("msg").textContent = "Retroalimentación guardada ✓";
-      const d = docentes.find(x => x.id === p.docente_id), est = { aprobada: "aprobada", observada: "con observaciones" }[p.retro_estado] || "revisada";
-      if (d?.correo) enlaceAviso(correo(d.correo, `Planificación ${est}: ${quien}`, `Hola ${d.nombre},\n\nTu planificación ${quien} quedó ${est}.${p.retro ? "\n\nComentarios de UTP:\n" + p.retro : ""}\n\nPuedes verla en ${sitio}\n\nSaludos,\n${yo.nombre}`), "Avisar al docente por correo");
     };
     const bB = document.getElementById("bBorrar");
     if (bB) bB.onclick = async () => { if (await confirmar("¿Eliminar esta planificación? No se puede deshacer.")) { const { error } = await sb.from("planificaciones").delete().eq("id", p.id); if (error) { msg.textContent = error.message; return; } render(); } };
