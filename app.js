@@ -299,17 +299,18 @@ async function vCobertura(v) {
     const total = ref ? ref.total : 0;
     const plan = new Set(), ok = new Set();
     l.forEach(p => p.filas.forEach(f => { if (f.oa && (!f.nivel || f.nivel === p.nivel_slug)) { plan.add(f.oa); if (f.abordado) ok.add(f.oa); } }));
-    const pc = total ? Math.min(100, Math.round(ok.size * 100 / total)) : 0;
-    return { curso: l[0].curso, asig: l[0].asignatura, plan: plan.size, ok: ok.size, total, pc, docentes: [...new Set(l.map(p => p.perfiles?.nombre))].join(", ") };
+    const pc = total ? Math.min(100, Math.round(ok.size * 100 / total)) : 0, pp = total ? Math.min(100, Math.round(plan.size * 100 / total)) : 0;
+    return { curso: l[0].curso, asig: l[0].asignatura, plan: plan.size, ok: ok.size, total, pc, pp, docentes: [...new Set(l.map(p => p.perfiles?.nombre))].join(", ") };
   }).sort((a, b) => (a.curso + a.asig).localeCompare(b.curso + b.asig));
   v.innerHTML = `<div class="card"><div class="row"><h2 style="margin:0;flex:1">Cobertura curricular</h2>${filas.length ? `<button id="bXls">Descargar Excel (CSV)</button>` : ""}</div>
    <p class="muted">Por curso y asignatura: OA del programa (sin contar OA de habilidades y actitudes) incluidos en alguna unidad y marcados como abordados.</p>
-   ${filas.length ? `<div class="scroll"><table class="list"><tr><th>Curso</th><th>Asignatura</th><th>Docente(s)</th><th>OA planificados</th><th>OA abordados</th><th>Cobertura</th></tr>
-   ${filas.map(f => `<tr><td>${esc(f.curso)}</td><td>${esc(f.asig)}</td><td>${esc(f.docentes)}</td><td>${f.plan}/${f.total}</td><td>${f.ok}/${f.total}</td>
-   <td><span class="bar"><div style="width:${f.pc}%"></div></span> ${f.pc}%</td></tr>`).join("")}</table></div>` : `<p class="muted">Sin planificaciones todavía.</p>`}</div>`;
+   ${filas.length ? `<div class="scroll"><table class="list"><tr><th>Curso</th><th>Asignatura</th><th>Docente(s)</th><th>OA planificados</th><th>OA abordados</th></tr>
+   ${filas.map(f => `<tr><td>${esc(f.curso)}</td><td>${esc(f.asig)}</td><td>${esc(f.docentes)}</td>
+   <td><span class="bar"><div style="width:${f.pp}%;background:#9ccfb0"></div></span> ${f.pp}% <span class="muted">(${f.plan}/${f.total})</span></td>
+   <td><span class="bar"><div style="width:${f.pc}%"></div></span> ${f.pc}% <span class="muted">(${f.ok}/${f.total})</span></td></tr>`).join("")}</table></div>` : `<p class="muted">Sin planificaciones todavía.</p>`}</div>`;
   const bX = document.getElementById("bXls");
-  if (bX) bX.onclick = () => descargarCSV(`cobertura-curricular-${hoyISO()}.csv`, [["Curso", "Asignatura", "Docente(s)", "OA planificados", "OA abordados", "OA del programa", "Cobertura (%)"],
-    ...filas.map(f => [f.curso, f.asig, f.docentes, f.plan, f.ok, f.total, f.pc])]);
+  if (bX) bX.onclick = () => descargarCSV(`cobertura-curricular-${hoyISO()}.csv`, [["Curso", "Asignatura", "Docente(s)", "OA planificados", "OA abordados", "OA del programa", "Planificado (%)", "Abordado (%)"],
+    ...filas.map(f => [f.curso, f.asig, f.docentes, f.plan, f.ok, f.total, f.pp, f.pc])]);
 }
 async function vSeguimiento(v) {
   const [ps] = await Promise.all([listarPlanes(), cargarPlazos(true)]);
@@ -484,7 +485,7 @@ async function vEditor(id) {
   const puedeEditar = yo.rol === "utp" || p.docente_id === yo.id;
   const ro = puedeEditar ? "" : "disabled";
   let docentes = [];
-  if (yo.rol === "utp") { const { data } = await sb.from("perfiles").select("id,nombre").order("nombre"); docentes = data || []; }
+  if (yo.rol === "utp") { const { data } = await sb.from("perfiles").select("id,nombre,correo").order("nombre"); docentes = data || []; }
   const asignaturas = [...new Map(idx.filter(i => !SOLO_NIVELACION[i.nivel_slug]).map(i => [i.asignatura_slug, i.asignatura])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
   const nivelesTodos = a => idx.filter(i => i.asignatura_slug === a).map(i => i.nivel_slug).sort((x, y) => ORDEN.indexOf(x) - ORDEN.indexOf(y));
   const nivelesDe = a => nivelesTodos(a).filter(k => !SOLO_NIVELACION[k]);
@@ -518,6 +519,7 @@ async function vEditor(id) {
       ${plazos[parseInt(p.unidad_n)] ? `<span class="muted">Entrega: ${fechaCL(plazos[parseInt(p.unidad_n)])}</span>` : ""}
       ${puedeEditar ? `<button class="pri" id="bGuardar">Guardar</button>` : ""}
       ${puedeEditar && p.docente_id === yo.id ? `<button class="pri" id="bEnviar">${p.entregado_en ? "Reenviar a UTP" : "Enviar a UTP"}</button>` : ""}
+      ${puedeEditar && p.id && cursosDe(p.nivel_slug).some(c => c.id !== p.curso_id) ? `<button id="bCopiar">Copiar a otros cursos</button>` : ""}
       <button id="bImprimir">Imprimir (horizontal)</button>
       ${puedeEditar && p.id ? `<button class="del" id="bBorrar">Eliminar</button>` : ""}
       <span id="msg" class="muted"></span></div>
@@ -657,13 +659,50 @@ async function vEditor(id) {
       const { error } = await sb.from("planificaciones").update({ entregado_en: ahora }).eq("id", p.id);
       if (error) { document.getElementById("msg").textContent = "Error al enviar: " + error.message; return; }
       p.entregado_en = ahora; dibujar(); document.getElementById("msg").textContent = "Enviada a UTP ✓";
+      const { data: utp } = await sb.rpc("correos_utp");
+      if (utp?.length) enlaceAviso(correo(utp.join(","), "Planificación enviada: " + quien, `Hola,\n\nEnvié a revisión la planificación ${quien}.\nPuedes revisarla en ${sitio}\n\nSaludos,\n${yo.nombre}`), "Avisar a UTP por correo");
     };
+    const bC = document.getElementById("bCopiar");
+    if (bC) bC.onclick = async () => {
+      if (sucio && !(await guardar())) return;
+      const otros = cursosDe(p.nivel_slug).filter(c => c.id !== p.curso_id);
+      $modal.innerHTML = `<div class="card"><h2>Copiar a otros cursos</h2>
+        <p class="muted">Se crea una copia de esta unidad (OA, foco, horas, habilidades y DUA) en cada curso marcado, como borrador y sin OA abordados.</p>
+        ${otros.map(c => `<label class="check" style="display:block;margin:6px 0"><input type="checkbox" value="${esc(c.id)}"> ${esc(nombreCurso(c))}</label>`).join("")}
+        <div class="row"><button class="pri" id="mCop">Copiar</button><button id="mNo">Cancelar</button></div><p id="mMsg" class="muted"></p></div>`;
+      $modal.classList.remove("hidden");
+      const cerrar = () => { $modal.classList.add("hidden"); $modal.innerHTML = ""; };
+      document.getElementById("mNo").onclick = cerrar;
+      document.getElementById("mCop").onclick = async () => {
+        const ids = [...$modal.querySelectorAll("input:checked")].map(i => i.value), mMsg = document.getElementById("mMsg");
+        if (!ids.length) { mMsg.textContent = "Marca al menos un curso."; return; }
+        const { data: ya } = await sb.from("planificaciones").select("curso_id").eq("docente_id", p.docente_id).eq("asignatura_slug", p.asignatura_slug).eq("unidad_n", String(p.unidad_n)).in("curso_id", ids);
+        const existen = new Set((ya || []).map(r => r.curso_id)), hechos = [], saltados = [];
+        for (const cid of ids) {
+          const c = cursosCache.find(x => x.id === cid);
+          if (existen.has(cid)) { saltados.push(nombreCurso(c)); continue; }
+          const { error } = await sb.from("planificaciones").insert({ docente_id: p.docente_id, asignatura_slug: p.asignatura_slug, nivel_slug: p.nivel_slug, asignatura: p.asignatura,
+            letra: null, curso_id: cid, curso: nombreCurso(c), semestre: p.semestre, unidad_n: p.unidad_n, unidad_titulo: p.unidad_titulo, semanas: p.semanas,
+            habilidades: p.habilidades, dua: p.dua, filas: p.filas.map(f => ({ ...f, abordado: false, abordado_en: null })) });
+          if (error) { mMsg.textContent = "Error en " + nombreCurso(c) + ": " + error.message; return; }
+          hechos.push(nombreCurso(c));
+        }
+        cerrar();
+        document.getElementById("msg").textContent = (hechos.length ? "Copiada a: " + hechos.join(", ") + ". " : "") + (saltados.length ? "No se copió a " + saltados.join(", ") + " porque ya tiene esta unidad." : "");
+      };
+    };
+    const correo = (para, asunto, cuerpo) => `mailto:${para}?subject=${encodeURIComponent(asunto)}&body=${encodeURIComponent(cuerpo)}`;
+    const enlaceAviso = (href, txt) => { const m = document.getElementById("msg"); m.innerHTML = `${esc(m.textContent)} <a href="${esc(href)}" target="_blank" rel="noopener">${esc(txt)}</a>`; };
+    const quien = `${p.asignatura} · ${p.curso} · Unidad ${p.unidad_n}${p.unidad_titulo ? " (" + p.unidad_titulo + ")" : ""}`;
+    const sitio = location.origin + location.pathname;
     const bR = document.getElementById("bRetro");
     if (bR) bR.onclick = async () => {
       const cambios = { retro: rTxt.value, retro_estado: rEst.value, retro_en: new Date().toISOString(), retro_por: yo.id };
       const { error } = await sb.from("planificaciones").update(cambios).eq("id", p.id);
       if (error) { rMsg.textContent = error.message; return; }
       Object.assign(p, cambios); dibujar(); document.getElementById("msg").textContent = "Retroalimentación guardada ✓";
+      const d = docentes.find(x => x.id === p.docente_id), est = { aprobada: "aprobada", observada: "con observaciones" }[p.retro_estado] || "revisada";
+      if (d?.correo) enlaceAviso(correo(d.correo, `Planificación ${est}: ${quien}`, `Hola ${d.nombre},\n\nTu planificación ${quien} quedó ${est}.${p.retro ? "\n\nComentarios de UTP:\n" + p.retro : ""}\n\nPuedes verla en ${sitio}\n\nSaludos,\n${yo.nombre}`), "Avisar al docente por correo");
     };
     const bB = document.getElementById("bBorrar");
     if (bB) bB.onclick = async () => { if (await confirmar("¿Eliminar esta planificación? No se puede deshacer.")) { const { error } = await sb.from("planificaciones").delete().eq("id", p.id); if (error) { msg.textContent = error.message; return; } render(); } };
