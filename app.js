@@ -585,7 +585,7 @@ async function vEditor(id) {
         <th>HORAS PEDAG.</th></tr></thead>
       <tbody>
       ${p.filas.map((f, i) => fila(f, i, usados)).join("")}
-      ${puedeEditar ? `<tr class="noprint"><td colspan="4"><button id="bFila" ${todos().length ? "" : "disabled"}>+ Agregar OA</button> <span class="muted">${!todos().length ? "Primero elige asignatura y nivel." : prestado(p.asignatura_slug, p.nivel_slug) ? `${esc(p.asignatura)} ${esc(nivelNombre(p.nivel_slug))} usa los OA de Educación Física y Salud 1 y 2 (plan común electivo) y de 7° básico a 2° medio: elige los que trabajarás en esta unidad.` : !oas.length ? "Primero elige asignatura y nivel." : String(p.unidad_n) === "0" ? (previos.length ? "Unidad 0: elige OA de niveles anteriores que no se alcanzaron a ver." : "Unidad 0: este nivel no tiene niveles anteriores cargados en la plataforma; puedes usar OA del nivel actual.") : "Agrega los OA en el orden en que los trabajarás. ★ = OA priorizado."}</span></td></tr>` : ""}
+      ${puedeEditar ? `<tr class="noprint"><td colspan="4"><button id="bFila" ${todos().length ? "" : "disabled"}>+ Agregar OA</button> <span class="muted">${!todos().length ? "Primero elige asignatura y nivel." : prestado(p.asignatura_slug, p.nivel_slug) ? `${esc(p.asignatura)} ${esc(nivelNombre(p.nivel_slug))} usa los OA de Educación Física y Salud 1 y 2 (plan común electivo) y de 7° básico a 2° medio: elige los que trabajarás en esta unidad.` : !oas.length ? "Primero elige asignatura y nivel." : String(p.unidad_n) === "0" ? (previos.length ? "Unidad 0: elige OA de niveles anteriores que no se alcanzaron a ver." : "Unidad 0: este nivel no tiene niveles anteriores cargados en la plataforma; puedes usar OA del nivel actual.") : "Agrega los OA en el orden en que los trabajarás."}</span></td></tr>` : ""}
       <tr class="dua"><td colspan="4"><b>DUA y Codocencia PIE (Decreto 83):</b>
         ${puedeEditar ? `<textarea id="eDua" class="screen-only" style="min-height:50px">${esc(p.dua)}</textarea><span class="print-only" style="display:none">${esc(p.dua)}</span>` : esc(p.dua)}</td></tr>
       </tbody></table>`;
@@ -594,7 +594,7 @@ async function vEditor(id) {
   function fila(f, i, usados) {
     const oa = todos().find(o => o.codigo === f.oa);
     const ajeno = oa && oa.nivel_slug !== p.nivel_slug;
-    const opt = o => `<option value="${esc(o.codigo)}" ${o.codigo === f.oa ? "selected" : ""} ${usados.has(o.codigo) && o.codigo !== f.oa ? "disabled" : ""}>${esc(corto(o.codigo))}${o.priorizado ? " ★" : ""} – ${esc(o.texto.split("\n")[0].slice(0, 80))}${o.texto.length > 80 ? "…" : ""}</option>`;
+    const opt = o => `<option value="${esc(o.codigo)}" ${o.codigo === f.oa ? "selected" : ""} ${usados.has(o.codigo) && o.codigo !== f.oa ? "disabled" : ""}>${esc(corto(o.codigo))} – ${esc(o.texto.split("\n")[0].slice(0, 80))}${o.texto.length > 80 ? "…" : ""}</option>`;
     // OA de la unidad elegida primero (un OA puede pertenecer a varias unidades), luego el resto del programa
     const un = parseInt(p.unidad_n), tieneU = o => Array.isArray(o.unidades) && o.unidades.length;
     const deEsta = oas.filter(o => tieneU(o) && o.unidades.includes(un));
