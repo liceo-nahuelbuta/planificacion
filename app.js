@@ -45,7 +45,7 @@ let indice = null;      // [{asignatura, asignatura_slug, nivel_slug, total}]
 const cacheCurr = {};   // clave -> [oa]
 
 // ---------- utilidades de UI ----------
-// talleres de libre elección (GEC): asignaturas creadas por el docente, sin programa; trabajan con objetivos propios
+// talleres de libre elección (JEC): asignaturas creadas por el docente, sin programa; trabajan con objetivos propios
 const esTaller = a => String(a || "").startsWith("taller-");
 const slugTaller = n => "taller-" + n.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").replace(/^taller-/, "");
 function pedirTexto(titulo, ayuda) {
@@ -766,7 +766,7 @@ async function vEditor(id) {
       if (p.filas.length && !(await confirmar("Cambiar la asignatura borrará los OA seleccionados. ¿Continuar?"))) { eAsig.value = p.asignatura_slug; return; }
       let nombre = null;
       if (eAsig.value === "__nueva") {
-        nombre = await pedirTexto("Crear asignatura (taller)", "Para talleres de libre elección (GEC) u otras asignaturas sin programa de estudio. Escribe el nombre, por ejemplo «Taller de Robótica». Luego elige el nivel (7° básico a 4° medio) y agrega tus objetivos con «+ Objetivo propio».");
+        nombre = await pedirTexto("Crear asignatura (taller)", "Para talleres de libre elección (JEC) u otras asignaturas sin programa de estudio. Escribe el nombre, por ejemplo «Taller de Robótica». Luego elige el nivel (7° básico a 4° medio) y agrega tus objetivos con «+ Objetivo propio».");
         if (!nombre) { eAsig.value = p.asignatura_slug; return; }
         talleres.set(slugTaller(nombre), nombre);
       }
