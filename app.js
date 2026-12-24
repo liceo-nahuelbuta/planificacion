@@ -599,13 +599,32 @@ async function vEditor(id) {
         <th>HORAS PEDAG.</th></tr></thead>
       <tbody>
       ${p.filas.map((f, i) => fila(f, i, usados)).join("")}
-      ${puedeEditar ? `<tr class="noprint"><td colspan="4"><button id="bFila" ${todos().length ? "" : "disabled"}>+ Agregar OA</button> <span class="muted">${!todos().length ? "Primero elige asignatura y nivel." : prestado(p.asignatura_slug, p.nivel_slug) ? `${esc(p.asignatura)} ${esc(nivelNombre(p.nivel_slug))} usa ${esc(PRESTADO_TXT[p.asignatura_slug] || "OA de otros niveles")}: elige los que trabajarás en esta unidad.` : !oas.length ? "Primero elige asignatura y nivel." : String(p.unidad_n) === "0" ? (previos.length ? "Unidad 0: elige OA de niveles anteriores que no se alcanzaron a ver." : "Unidad 0: este nivel no tiene niveles anteriores cargados en la plataforma; puedes usar OA del nivel actual.") : "Agrega los OA en el orden en que los trabajarás."}</span></td></tr>` : ""}
+      ${puedeEditar ? `<tr class="noprint"><td colspan="4"><button id="bFila" ${todos().length ? "" : "disabled"}>+ Agregar OA</button> <button id="bPropio" ${p.asignatura_slug && p.nivel_slug ? "" : "disabled"} title="Objetivo redactado por el docente, fuera del programa de estudio">+ Objetivo propio</button> <span class="muted">${!todos().length ? "Primero elige asignatura y nivel." : prestado(p.asignatura_slug, p.nivel_slug) ? `${esc(p.asignatura)} ${esc(nivelNombre(p.nivel_slug))} usa ${esc(PRESTADO_TXT[p.asignatura_slug] || "OA de otros niveles")}: elige los que trabajarás en esta unidad.` : !oas.length ? "Primero elige asignatura y nivel." : String(p.unidad_n) === "0" ? (previos.length ? "Unidad 0: elige OA de niveles anteriores que no se alcanzaron a ver." : "Unidad 0: este nivel no tiene niveles anteriores cargados en la plataforma; puedes usar OA del nivel actual.") : "Agrega los OA en el orden en que los trabajarás."}</span></td></tr>` : ""}
       <tr class="dua"><td colspan="4"><b>DUA y Codocencia PIE (Decreto 83):</b>
         ${puedeEditar ? `<textarea id="eDua" class="screen-only" style="min-height:50px">${esc(p.dua)}</textarea><span class="print-only" style="display:none">${esc(p.dua)}</span>` : esc(p.dua)}</td></tr>
       </tbody></table>`;
   }
 
+  function filaPropia(f, i) {
+    const num = p.filas.slice(0, i + 1).filter(x => x.propio).length, inds = f.ind || [];
+    return `<tr class="propio">
+      <td><div class="oa-cod">OP ${num} <span class="pill propio">Objetivo propio</span></div>
+        ${puedeEditar ? `<textarea class="screen-only" data-ptxt="${i}" placeholder="Redacta el objetivo: verbo + contenido + contexto…" style="min-height:70px">${esc(f.texto)}</textarea><div class="oa-txt print-only" style="display:none">${esc(f.texto)}</div>` : `<div class="oa-txt">${esc(f.texto)}</div>`}
+        <label class="check"><input type="checkbox" data-ok="${i}" ${f.abordado ? "checked" : ""} ${puedeEditar ? "" : "disabled"}> Objetivo abordado</label>
+        ${puedeEditar ? `<div class="editbar"><button class="mini" data-up="${i}" aria-label="Subir">↑</button><button class="mini" data-down="${i}" aria-label="Bajar">↓</button><button class="mini del" data-rm="${i}">Quitar</button></div>` : ""}
+      </td>
+      <td>${puedeEditar
+        ? `<ul class="ind">${inds.map((x, j) => `<li><span class="indtxt" contenteditable="true" spellcheck="true" data-ind="${i}:${j}" title="Clic para editar">${esc(x)}</span><button class="xind noprint" data-xind="${i}:${j}" title="Quitar este indicador" aria-label="Quitar indicador">✕</button></li>`).join("")}</ul>
+          ${!inds.length ? `<span class="muted noprint">Escribe los indicadores de este objetivo con «+ Indicador».</span>` : ""}
+          <div class="indbar noprint"><button class="mini" data-addind="${i}">+ Indicador</button></div>`
+        : inds.length ? `<ul class="ind">${inds.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : `<span class="muted">Sin indicadores.</span>`}</td>
+      <td>${puedeEditar ? `<textarea class="screen-only" data-foco="${i}" placeholder="• Actividad clave 1: …&#10;• Actividad clave 2: …&#10;• Evaluación (tipo / ejemplo): …">${esc(f.foco)}</textarea><div class="foco-print print-only" style="display:none">${esc(f.foco)}</div>` : `<div class="foco-print">${esc(f.foco)}</div>`}</td>
+      <td class="horas">${puedeEditar ? `<input type="number" min="0" step="1" data-h="${i}" value="${esc(f.horas)}" style="text-align:center" class="screen-only" aria-label="Horas"><div class="print-only" style="display:none">${f.horas ? esc(f.horas) + " hrs." : ""}</div>` : (f.horas ? esc(f.horas) + " hrs." : "")}</td>
+    </tr>`;
+  }
+
   function fila(f, i, usados) {
+    if (f.propio) return filaPropia(f, i);
     const oa = todos().find(o => o.codigo === f.oa);
     const ajeno = oa && (oa.nivel_slug !== p.nivel_slug || oa.asignatura_slug !== p.asignatura_slug);
     const inds = f.ind ?? oa?.indicadores ?? [];
@@ -679,7 +698,7 @@ async function vEditor(id) {
     bGuardar.onclick = guardar;
     const bE = document.getElementById("bEnviar");
     if (bE) bE.onclick = async () => {
-      if (!p.filas.some(f => f.oa)) { document.getElementById("msg").textContent = "Agrega al menos un OA antes de enviar."; return; }
+      if (!p.filas.some(f => f.oa || (f.propio && f.texto?.trim()))) { document.getElementById("msg").textContent = "Agrega al menos un OA antes de enviar."; return; }
       if (!(await guardar())) return;
       const ahora = new Date().toISOString();
       const { error } = await sb.from("planificaciones").update({ entregado_en: ahora }).eq("id", p.id);
@@ -742,6 +761,11 @@ async function vEditor(id) {
     ["eHab", "eDua"].forEach(i => { const el = document.getElementById(i); if (el) el.oninput = marcar; });
     const bF = document.getElementById("bFila");
     if (bF) bF.onclick = () => { leer(); p.filas.push({ oa: "", foco: "", horas: "", abordado: false }); sucio = true; dibujar(); };
+    // objetivo propio: redactado por el docente, queda solo en esta planificación y no cuenta en la cobertura curricular
+    const bP = document.getElementById("bPropio");
+    if (bP) bP.onclick = () => { leer(); p.filas.push({ oa: "", propio: true, texto: "", ind: [], foco: "", horas: "", abordado: false }); sucio = true; dibujar();
+      const t = document.querySelector(`[data-ptxt="${p.filas.length - 1}"]`); if (t) t.focus(); };
+    document.querySelectorAll("[data-ptxt]").forEach(t => t.oninput = () => { p.filas[+t.dataset.ptxt].texto = t.value; marcar(); });
     document.querySelectorAll("[data-oa]").forEach(s => s.onchange = () => { leer(); const f = p.filas[+s.dataset.oa], o = todos().find(x => x.codigo === s.value);
       f.oa = s.value; delete f.ind; if (o && o.nivel_slug !== p.nivel_slug) f.nivel = o.nivel_slug; else delete f.nivel; sucio = true; dibujar(); });
     // indicadores: el docente puede editarlos, quitarlos o agregar (solo en su planificación; f.ind guarda su lista)
