@@ -45,6 +45,20 @@ let indice = null;      // [{asignatura, asignatura_slug, nivel_slug, total}]
 const cacheCurr = {};   // clave -> [oa]
 
 // ---------- utilidades de UI ----------
+// talleres de libre elección (GEC): asignaturas creadas por el docente, sin programa; trabajan con objetivos propios
+const esTaller = a => String(a || "").startsWith("taller-");
+const slugTaller = n => "taller-" + n.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").replace(/^taller-/, "");
+function pedirTexto(titulo, ayuda) {
+  return new Promise(res => {
+    $modal.innerHTML = `<div class="card"><h2>${esc(titulo)}</h2><p class="muted">${esc(ayuda)}</p><input id="mTxt" maxlength="80"><div class="row" style="margin-top:10px"><button class="pri" id="mSi">Crear</button><button id="mNo">Cancelar</button></div></div>`;
+    $modal.classList.remove("hidden");
+    const t = document.getElementById("mTxt"); t.focus();
+    const fin = v => { $modal.classList.add("hidden"); $modal.innerHTML = ""; res(v); };
+    document.getElementById("mSi").onclick = () => { if (t.value.trim()) fin(t.value.trim()); else t.focus(); };
+    t.onkeydown = e => { if (e.key === "Enter") document.getElementById("mSi").click(); };
+    document.getElementById("mNo").onclick = () => fin(null);
+  });
+}
 function confirmar(texto) {
   return new Promise(res => {
     $modal.innerHTML = `<div class="card"><p>${esc(texto)}</p><div class="row"><button class="pri" id="mSi">Sí</button><button id="mNo">Cancelar</button></div></div>`;
@@ -277,10 +291,10 @@ async function vMis(v) {
       return ps.map(p => { const tot = p.filas.length, ok = p.filas.filter(f => f.abordado).length;
         const e = estadoUnidad(p, n);
         return `<div class="uni"><div class="un">Unidad ${n} <span class="pill ${e.cls}">${e.txt}</span></div><div class="ut">${esc(p.unidad_titulo || t)}</div>${plazo}
-        <div class="muted">${tot} OA · ${sumaHoras(p.filas)} h · <span class="pill ${ok === tot && tot ? "ok" : ""}">${ok}/${tot} abordados</span></div>
+        <div class="muted">${tot} ${esTaller(p.asignatura_slug) ? "objetivos" : "OA"} · ${sumaHoras(p.filas)} h · <span class="pill ${ok === tot && tot ? "ok" : ""}">${ok}/${tot} abordados</span></div>
         <button class="mini pri" data-abrir="${esc(p.id)}">Abrir</button></div>`; }).join("");
     }).join("") + sinNum.map(p => `<div class="uni"><div class="un">Unidad ${esc(p.unidad_n || "?")}</div><div class="ut">${esc(p.unidad_titulo)}</div><button class="mini pri" data-abrir="${esc(p.id)}">Abrir</button></div>`).join("");
-    const b0 = nums.includes(0) ? "" : `<button class="mini" data-crear='${esc(JSON.stringify({ asignatura_slug: p0.asignatura_slug, asignatura: p0.asignatura, nivel_slug: p0.nivel_slug, curso_id: p0.curso_id, curso: p0.curso, unidad_n: "0", unidad_titulo: "Nivelación" }))}'>+ Unidad 0 (nivelación)</button>`;
+    const b0 = nums.includes(0) || esTaller(p0.asignatura_slug) ? "" : `<button class="mini" data-crear='${esc(JSON.stringify({ asignatura_slug: p0.asignatura_slug, asignatura: p0.asignatura, nivel_slug: p0.nivel_slug, curso_id: p0.curso_id, curso: p0.curso, unidad_n: "0", unidad_titulo: "Nivelación" }))}'>+ Unidad 0 (nivelación)</button>`;
     tarjetas.push(`<div class="card"><div class="row" style="margin-bottom:8px"><h3 style="margin:0;flex:1">${esc(p0.asignatura)} · ${esc(p0.curso)}</h3>${b0}</div><div class="unis">${casillas}</div></div>`);
   }
   v.innerHTML = `<div class="card"><div class="row"><h2 style="margin:0;flex:1">Mis planificaciones</h2><button class="pri" id="bNueva">+ Nueva asignatura o curso</button></div>
@@ -308,7 +322,7 @@ async function vTodas(v) {
 async function vCobertura(v) {
   const [ps, idx] = await Promise.all([listarPlanes(), cargarIndice()]);
   const grupos = {};
-  ps.forEach(p => { const k = p.curso + "|" + p.asignatura_slug; (grupos[k] ??= []).push(p); });
+  ps.filter(p => !esTaller(p.asignatura_slug)).forEach(p => { const k = p.curso + "|" + p.asignatura_slug; (grupos[k] ??= []).push(p); });
   const filas = Object.values(grupos).map(l => {
     const ref = idx.find(i => i.asignatura_slug === l[0].asignatura_slug && i.nivel_slug === l[0].nivel_slug);
     const fuentes = prestado(l[0].asignatura_slug, l[0].nivel_slug);
@@ -504,7 +518,10 @@ async function vEditor(id) {
   if (yo.rol === "utp") { const { data } = await sb.from("perfiles").select("id,nombre").order("nombre"); docentes = data || []; }
   const asignaturas = [...new Map(idx.filter(i => !SOLO_NIVELACION[i.nivel_slug]).map(i => [i.asignatura_slug, i.asignatura])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
   const nivelesTodos = a => idx.filter(i => i.asignatura_slug === a).map(i => i.nivel_slug).sort((x, y) => ORDEN.indexOf(x) - ORDEN.indexOf(y));
-  const nivelesDe = a => [...new Set([...nivelesTodos(a).filter(k => !SOLO_NIVELACION[k]), ...Object.keys(PRESTADOS[a] || {})])].sort((x, y) => ORDEN.indexOf(x) - ORDEN.indexOf(y));
+  const talleres = new Map();
+  { const { data } = await sb.from("planificaciones").select("asignatura_slug,asignatura").like("asignatura_slug", "taller-%"); (data || []).forEach(t => talleres.set(t.asignatura_slug, t.asignatura)); }
+  if (esTaller(p.asignatura_slug)) talleres.set(p.asignatura_slug, p.asignatura);
+  const nivelesDe = a => esTaller(a) ? NIVELES.map(n => n[0]) : [...new Set([...nivelesTodos(a).filter(k => !SOLO_NIVELACION[k]), ...Object.keys(PRESTADOS[a] || {})])].sort((x, y) => ORDEN.indexOf(x) - ORDEN.indexOf(y));
   let oas = p.asignatura_slug && p.nivel_slug ? await curriculo(p.asignatura_slug, p.nivel_slug) : [];
   let unis = p.asignatura_slug && p.nivel_slug ? await unidadesDe(p.asignatura_slug, p.nivel_slug) : [];
   const tituloDe = n => String(n) === "0" ? "Nivelación" : unis.find(u => String(u.numero) === String(n))?.titulo || "";
@@ -546,13 +563,15 @@ async function vEditor(id) {
     </div>
     <div class="card noprint"><h2>Datos de la unidad</h2>
       <div class="grid g4">
-        <div><label for="eAsig">Asignatura</label><select id="eAsig" ${ro}><option value="">Seleccione…</option>${asignaturas.map(([k, v]) => `<option value="${esc(k)}" ${p.asignatura_slug === k ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></div>
+        <div><label for="eAsig">Asignatura</label><select id="eAsig" ${ro}><option value="">Seleccione…</option>${asignaturas.map(([k, v]) => `<option value="${esc(k)}" ${p.asignatura_slug === k ? "selected" : ""}>${esc(v)}</option>`).join("")}
+          ${talleres.size ? `<optgroup label="Talleres (asignaturas creadas)">${[...talleres].sort((a, b) => a[1].localeCompare(b[1])).map(([k, v]) => `<option value="${esc(k)}" ${p.asignatura_slug === k ? "selected" : ""}>${esc(v)}</option>`).join("")}</optgroup>` : ""}
+          <option value="__nueva">+ Crear asignatura (taller)…</option></select></div>
         <div><label for="eNiv">Nivel</label><select id="eNiv" ${ro}><option value="">Seleccione…</option>${(p.asignatura_slug ? nivelesDe(p.asignatura_slug) : []).map(k => `<option value="${k}" ${p.nivel_slug === k ? "selected" : ""}>${nivelNombre(k)}</option>`).join("")}</select></div>
         <div><label for="eLet">Curso</label><select id="eLet" ${ro}>${cursosDe(p.nivel_slug).length
           ? `<option value="">Seleccione…</option>` + cursosDe(p.nivel_slug).map(c => `<option value="${esc(c.id)}" ${p.curso_id === c.id ? "selected" : ""}>${esc(nombreCurso(c))}</option>`).join("")
           : LETRAS.map(l => `<option value="L:${l}" ${!p.curso_id && p.letra === l ? "selected" : ""}>${p.nivel_slug ? esc(nivelNombre(p.nivel_slug)) + " " : ""}${l}</option>`).join("")}</select></div>
         <div><label for="eSem">Período / semestre</label><select id="eSem" ${ro}>${SEMESTRES.map(s => `<option ${p.semestre === s ? "selected" : ""}>${s}</option>`).join("")}</select></div>
-        <div><label for="eUN">Unidad</label><select id="eUN" ${ro}><option value="0" ${String(p.unidad_n) === "0" ? "selected" : ""}>Unidad 0 · Nivelación</option>${(unis.length ? unis : [1, 2, 3, 4].map(n => ({ numero: n }))).concat(unis.some(u => String(u.numero) === String(p.unidad_n)) || !p.unidad_n || !unis.length ? [] : [{ numero: p.unidad_n }])
+        <div><label for="eUN">Unidad</label><select id="eUN" ${ro}>${esTaller(p.asignatura_slug) ? "" : `<option value="0" ${String(p.unidad_n) === "0" ? "selected" : ""}>Unidad 0 · Nivelación</option>`}${(unis.length ? unis : [1, 2, 3, 4].map(n => ({ numero: n }))).concat(unis.some(u => String(u.numero) === String(p.unidad_n)) || !p.unidad_n || !unis.length ? [] : [{ numero: p.unidad_n }])
           .map(u => `<option value="${esc(u.numero)}" ${String(u.numero) === String(p.unidad_n) ? "selected" : ""}>Unidad ${esc(u.numero)}</option>`).join("")}</select></div>
         <div style="grid-column:span 2"><label for="eUT">Título de la unidad <span class="muted" style="font-weight:400">(se completa según el programa)</span></label><input id="eUT" value="${esc(p.unidad_titulo)}" ${ro}></div>
         <div><label for="eSe">Duración (semanas)</label><input id="eSe" type="number" min="0" value="${esc(p.semanas)}" ${ro}></div>
@@ -599,7 +618,7 @@ async function vEditor(id) {
         <th>HORAS PEDAG.</th></tr></thead>
       <tbody>
       ${p.filas.map((f, i) => fila(f, i, usados)).join("")}
-      ${puedeEditar ? `<tr class="noprint"><td colspan="4"><button id="bFila" ${todos().length ? "" : "disabled"}>+ Agregar OA</button> <button id="bPropio" ${p.asignatura_slug && p.nivel_slug ? "" : "disabled"} title="Objetivo redactado por el docente, fuera del programa de estudio">+ Objetivo propio</button> <span class="muted">${!todos().length ? "Primero elige asignatura y nivel." : prestado(p.asignatura_slug, p.nivel_slug) ? `${esc(p.asignatura)} ${esc(nivelNombre(p.nivel_slug))} usa ${esc(PRESTADO_TXT[p.asignatura_slug] || "OA de otros niveles")}: elige los que trabajarás en esta unidad.` : !oas.length ? "Primero elige asignatura y nivel." : String(p.unidad_n) === "0" ? (previos.length ? "Unidad 0: elige OA de niveles anteriores que no se alcanzaron a ver." : "Unidad 0: este nivel no tiene niveles anteriores cargados en la plataforma; puedes usar OA del nivel actual.") : "Agrega los OA en el orden en que los trabajarás."}</span></td></tr>` : ""}
+      ${puedeEditar ? `<tr class="noprint"><td colspan="4">${esTaller(p.asignatura_slug) ? "" : `<button id="bFila" ${todos().length ? "" : "disabled"}>+ Agregar OA</button> `}<button id="bPropio" ${p.asignatura_slug && p.nivel_slug ? "" : "disabled"} title="Objetivo redactado por el docente, fuera del programa de estudio">+ Objetivo propio</button> <span class="muted">${esTaller(p.asignatura_slug) ? (p.nivel_slug ? "Taller sin programa: redacta tus objetivos y sus indicadores con «+ Objetivo propio»." : "Elige el nivel del taller.") : !todos().length ? "Primero elige asignatura y nivel." : prestado(p.asignatura_slug, p.nivel_slug) ? `${esc(p.asignatura)} ${esc(nivelNombre(p.nivel_slug))} usa ${esc(PRESTADO_TXT[p.asignatura_slug] || "OA de otros niveles")}: elige los que trabajarás en esta unidad.` : !oas.length ? "Primero elige asignatura y nivel." : String(p.unidad_n) === "0" ? (previos.length ? "Unidad 0: elige OA de niveles anteriores que no se alcanzaron a ver." : "Unidad 0: este nivel no tiene niveles anteriores cargados en la plataforma; puedes usar OA del nivel actual.") : "Agrega los OA en el orden en que los trabajarás."}</span></td></tr>` : ""}
       <tr class="dua"><td colspan="4"><b>DUA y Codocencia PIE (Decreto 83):</b>
         ${puedeEditar ? `<textarea id="eDua" class="screen-only" style="min-height:50px">${esc(p.dua)}</textarea><span class="print-only" style="display:none">${esc(p.dua)}</span>` : esc(p.dua)}</td></tr>
       </tbody></table>`;
@@ -745,7 +764,14 @@ async function vEditor(id) {
     if (bB) bB.onclick = async () => { if (await confirmar("¿Eliminar esta planificación? No se puede deshacer.")) { const { error } = await sb.from("planificaciones").delete().eq("id", p.id); if (error) { msg.textContent = error.message; return; } render(); } };
     eAsig.onchange = async () => {
       if (p.filas.length && !(await confirmar("Cambiar la asignatura borrará los OA seleccionados. ¿Continuar?"))) { eAsig.value = p.asignatura_slug; return; }
-      leer(); p.asignatura_slug = eAsig.value; p.asignatura = eAsig.value ? eAsig.selectedOptions[0].textContent : "";
+      let nombre = null;
+      if (eAsig.value === "__nueva") {
+        nombre = await pedirTexto("Crear asignatura (taller)", "Para talleres de libre elección (GEC) u otras asignaturas sin programa de estudio. Escribe el nombre, por ejemplo «Taller de Robótica». Luego elige el nivel (7° básico a 4° medio) y agrega tus objetivos con «+ Objetivo propio».");
+        if (!nombre) { eAsig.value = p.asignatura_slug; return; }
+        talleres.set(slugTaller(nombre), nombre);
+      }
+      leer(); p.asignatura_slug = nombre ? slugTaller(nombre) : eAsig.value; p.asignatura = nombre || (eAsig.value ? eAsig.selectedOptions[0].textContent : "");
+      if (esTaller(p.asignatura_slug) && String(p.unidad_n) === "0") p.unidad_n = "1";
       const nv = nivelesDe(p.asignatura_slug), antes = p.nivel_slug; p.nivel_slug = nv.includes(p.nivel_slug) ? p.nivel_slug : (nv.length === 1 ? nv[0] : "");
       if (p.nivel_slug !== antes) { p.curso_id = null; p.curso = ""; }
       p.filas = []; await cargarPrograma(); sucio = true; dibujar();
