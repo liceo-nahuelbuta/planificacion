@@ -152,8 +152,11 @@ function estadoUnidad(p, n) {
 }
 function descargarCSV(nombre, filas) {
   const csv = "\ufeff" + filas.map(r => r.map(c => { const t = String(c ?? ""); return /[;"\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; }).join(";")).join("\r\n");
+  descargarArchivo(nombre, csv, "text/csv;charset=utf-8");
+}
+function descargarArchivo(nombre, contenido, tipo) {
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+  a.href = URL.createObjectURL(new Blob([contenido], { type: tipo }));
   a.download = nombre; document.body.appendChild(a); a.click(); a.remove();
 }
 async function listarPlanes(filtro) {
@@ -397,7 +400,11 @@ async function vDocentes(v) {
      <td>${ok ? `<span class="pill ok">Aprobada</span>${p.id !== yo.id ? ` <button class="mini del" data-apr="${esc(p.id)}" data-v="0">Suspender</button>` : ""}`
               : `<span class="pill">Pendiente</span> <button class="mini pri" data-apr="${esc(p.id)}" data-v="1">Aprobar</button>`}</td>
      <td><select data-rol="${esc(p.id)}" ${p.id === yo.id ? "disabled" : ""} aria-label="Rol"><option value="docente" ${p.rol === "docente" ? "selected" : ""}>Docente</option><option value="diferencial" ${p.rol === "diferencial" ? "selected" : ""}>Educador/a diferencial</option><option value="utp" ${p.rol === "utp" ? "selected" : ""}>UTP</option></select></td></tr>`; }).join("")}
-   </table></div><p class="muted">Solo las cuentas aprobadas pueden ver y crear planificaciones. Un usuario UTP ve, edita y reasigna todas las planificaciones. Un educador diferencial ve todas, sin crear ni editar, y registra la revisión PIE de las planificaciones PACI.</p></div>`;
+   </table></div><p class="muted">Solo las cuentas aprobadas pueden ver y crear planificaciones. Un usuario UTP ve, edita y reasigna todas las planificaciones. Un educador diferencial ve todas, sin crear ni editar, y registra la revisión PIE de las planificaciones PACI.</p></div>
+   <div class="card"><h2>Respaldo de la plataforma</h2>
+   <p class="muted">Cada día se guarda una copia automática en un lugar privado. Aquí puedes descargar una copia completa en este momento. Contiene datos de docentes y estudiantes: guárdala en un lugar seguro y no la compartas. No incluye contraseñas.</p>
+   <div class="row"><button id="bResp">Descargar respaldo</button><span id="respMsg" class="muted" role="status"></span></div></div>`;
+  document.getElementById("bResp").onclick = descargarRespaldo;
   document.querySelectorAll("[data-rol]").forEach(s => s.onchange = async () => {
     const cambios = { rol: s.value }; if (s.value !== "docente") cambios.aprobado = true;
     const { error } = await sb.from("perfiles").update(cambios).eq("id", s.dataset.rol);
@@ -407,6 +414,17 @@ async function vDocentes(v) {
     const { error } = await sb.from("perfiles").update({ aprobado: b.dataset.v === "1" }).eq("id", b.dataset.apr);
     if (error) alertaVista(v, error.message); else render();
   });
+}
+async function descargarRespaldo() {
+  const b = document.getElementById("bResp"), msg = document.getElementById("respMsg");
+  b.disabled = true; msg.className = "muted"; msg.textContent = "Preparando la copia…";
+  try {
+    const { data, error } = await sb.rpc("respaldo_completo");
+    if (error) throw error;
+    descargarArchivo(`respaldo-planificacion-${hoyISO()}.json`, JSON.stringify(data), "application/json");
+    msg.textContent = `Copia descargada: ${data.conteos.planificaciones} planificaciones, ${data.conteos.planificaciones_paci} planificaciones PACI y ${data.conteos.perfiles} cuentas.`;
+  } catch (e) { msg.className = "error"; msg.textContent = "No se pudo generar el respaldo: " + (e.message || e); }
+  b.disabled = false;
 }
 async function vCurriculo(v) {
   indice = null;
