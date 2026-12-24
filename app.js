@@ -69,7 +69,7 @@ function confirmar(texto) {
   });
 }
 function cabecera() {
-  document.getElementById("quien").textContent = yo ? `${yo.nombre} · ${yo.rol === "utp" ? "UTP" : "Docente"}` : "";
+  document.getElementById("quien").textContent = yo ? `${yo.nombre} · ${ROLES[yo.rol] || "Docente"}` : "";
   document.getElementById("btnSalir").classList.toggle("hidden", !yo);
 }
 document.getElementById("btnSalir").onclick = async () => { await sb.auth.signOut(); yo = null; render(); };
@@ -161,6 +161,7 @@ async function listarPlanes(filtro) {
   if (filtro?.docente) q = q.eq("docente_id", filtro.docente);
   const { data, error } = await q.order("curso").order("asignatura").order("unidad_n");
   if (error) throw error;
+  await ponerNombres(data);
   return data;
 }
 
@@ -171,10 +172,16 @@ async function render(vista, arg) {
     if (!yo) return vLogin();
     if (!yo.aprobado && yo.rol !== "utp") return vPendiente();
     if (vista === "editar") return await vEditor(arg);
-    if (yo.rol !== "utp" && pestaña !== "mis") pestaña = "mis";
+    if (vista === "paci") return await vPaci(arg);
+    const dif = esDif();
+    if (dif && !["todas", "paci"].includes(pestaña)) pestaña = "todas";
+    if (!dif && yo.rol !== "utp" && pestaña !== "mis") pestaña = "mis";
     $app.innerHTML = `<nav class="tabs">
-      <button data-tab="mis" class="${pestaña === "mis" ? "act" : ""}">Mis planificaciones</button>
+      ${dif ? "" : `<button data-tab="mis" class="${pestaña === "mis" ? "act" : ""}">Mis planificaciones</button>`}
+      ${dif ? `<button data-tab="todas" class="${pestaña === "todas" ? "act" : ""}">Todas las planificaciones</button>
+      <button data-tab="paci" class="${pestaña === "paci" ? "act" : ""}">Estudiantes PACI</button>` : ""}
       ${yo.rol === "utp" ? `<button data-tab="todas" class="${pestaña === "todas" ? "act" : ""}">Todas las planificaciones</button>
+      <button data-tab="paci" class="${pestaña === "paci" ? "act" : ""}">Estudiantes PACI</button>
       <button data-tab="seguimiento" class="${pestaña === "seguimiento" ? "act" : ""}">Seguimiento</button>
       <button data-tab="cobertura" class="${pestaña === "cobertura" ? "act" : ""}">Cobertura curricular</button>
       <button data-tab="docentes" class="${pestaña === "docentes" ? "act" : ""}">Docentes</button>
@@ -185,6 +192,7 @@ async function render(vista, arg) {
     const v = document.getElementById("vista");
     if (pestaña === "mis") await vMis(v);
     else if (pestaña === "todas") await vTodas(v);
+    else if (pestaña === "paci") await vPaciLista(v);
     else if (pestaña === "seguimiento") await vSeguimiento(v);
     else if (pestaña === "cobertura") await vCobertura(v);
     else if (pestaña === "docentes") await vDocentes(v);
@@ -273,7 +281,7 @@ function tablaPlanes(lista, conDocente) {
 const enlazarAbrir = () => document.querySelectorAll("[data-abrir]").forEach(b => b.onclick = () => render("editar", b.dataset.abrir));
 
 async function vMis(v) {
-  const [mis] = await Promise.all([listarPlanes({ docente: yo.id }), cargarPlazos()]);
+  const [mis, paci] = await Promise.all([listarPlanes({ docente: yo.id }), planesPaci({ docente_id: yo.id }), cargarPlazos()]);
   const grupos = new Map();
   mis.forEach(p => { const k = p.asignatura_slug + "|" + p.nivel_slug + "|" + (p.curso_id || p.curso); if (!grupos.has(k)) grupos.set(k, []); grupos.get(k).push(p); });
   const tarjetas = [];
@@ -299,7 +307,9 @@ async function vMis(v) {
   }
   v.innerHTML = `<div class="card"><div class="row"><h2 style="margin:0;flex:1">Mis planificaciones</h2><button class="pri" id="bNueva">+ Nueva asignatura o curso</button></div>
     <p class="muted" style="margin:6px 0 0">Cada asignatura y curso se separa por unidades. Presiona «+ Planificar» en la unidad que quieras preparar.</p></div>
-  ${tarjetas.join("") || `<div class="card"><p class="muted">Aún no tienes planificaciones. Presiona «+ Nueva asignatura o curso» para comenzar con la Unidad 1.</p></div>`}`;
+  ${tarjetas.join("") || `<div class="card"><p class="muted">Aún no tienes planificaciones. Presiona «+ Nueva asignatura o curso» para comenzar con la Unidad 1.</p></div>`}
+  ${paci.length ? `<div class="card"><h2>Mis planificaciones PACI</h2>${tablaPaci(paci)}</div>` : ""}`;
+  enlazarPaci();
   document.getElementById("bNueva").onclick = () => render("editar", null);
   document.querySelectorAll("[data-crear]").forEach(b => b.onclick = () => render("editar", { nuevo: JSON.parse(b.dataset.crear) }));
   enlazarAbrir();
@@ -386,10 +396,10 @@ async function vDocentes(v) {
      return `<tr><td>${esc(p.nombre)}</td><td>${esc(p.correo)}</td><td>${esc(p.asignaturas)}</td><td class="muted">${new Date(p.creado).toLocaleDateString("es-CL")}</td>
      <td>${ok ? `<span class="pill ok">Aprobada</span>${p.id !== yo.id ? ` <button class="mini del" data-apr="${esc(p.id)}" data-v="0">Suspender</button>` : ""}`
               : `<span class="pill">Pendiente</span> <button class="mini pri" data-apr="${esc(p.id)}" data-v="1">Aprobar</button>`}</td>
-     <td><select data-rol="${esc(p.id)}" ${p.id === yo.id ? "disabled" : ""} aria-label="Rol"><option value="docente" ${p.rol === "docente" ? "selected" : ""}>Docente</option><option value="utp" ${p.rol === "utp" ? "selected" : ""}>UTP</option></select></td></tr>`; }).join("")}
-   </table></div><p class="muted">Solo las cuentas aprobadas pueden ver y crear planificaciones. Un usuario UTP ve, edita y reasigna todas las planificaciones.</p></div>`;
+     <td><select data-rol="${esc(p.id)}" ${p.id === yo.id ? "disabled" : ""} aria-label="Rol"><option value="docente" ${p.rol === "docente" ? "selected" : ""}>Docente</option><option value="diferencial" ${p.rol === "diferencial" ? "selected" : ""}>Educador/a diferencial</option><option value="utp" ${p.rol === "utp" ? "selected" : ""}>UTP</option></select></td></tr>`; }).join("")}
+   </table></div><p class="muted">Solo las cuentas aprobadas pueden ver y crear planificaciones. Un usuario UTP ve, edita y reasigna todas las planificaciones. Un educador diferencial ve todas, sin crear ni editar, y registra la revisión PIE de las planificaciones PACI.</p></div>`;
   document.querySelectorAll("[data-rol]").forEach(s => s.onchange = async () => {
-    const cambios = { rol: s.value }; if (s.value === "utp") cambios.aprobado = true;
+    const cambios = { rol: s.value }; if (s.value !== "docente") cambios.aprobado = true;
     const { error } = await sb.from("perfiles").update(cambios).eq("id", s.dataset.rol);
     if (error) alertaVista(v, error.message); else render();
   });
@@ -473,7 +483,7 @@ async function vCursos(v) {
     const c = cursosCache.find(x => x.id === b.dataset.cdel);
     if (!(await confirmar(`¿Quitar el curso ${nombreCurso(c)}? Sus planificaciones se conservan.`))) return;
     const { error } = await sb.from("cursos").delete().eq("id", c.id);
-    if (error) return msg(error.message);
+    if (error) return msg(/estudiantes_paci/.test(error.message) ? "Ese curso tiene estudiantes con PACI. Muévelos a otro curso o elimínalos antes de quitarlo." : error.message);
     render();
   });
 }
@@ -507,12 +517,12 @@ async function vEditor(id) {
   if (id && typeof id === "string") {
     const { data, error } = await sb.from("planificaciones").select("*,perfiles!planificaciones_docente_id_fkey(nombre)").eq("id", id).single();
     if (error) throw error;
-    p = data;
+    p = data; await ponerNombres([p]);
   } else {
     p = { id: null, docente_id: yo.id, perfiles: { nombre: yo.nombre }, asignatura_slug: "", nivel_slug: "", asignatura: "", letra: "A", curso: "", semestre: "Primer Semestre",
           unidad_n: "1", unidad_titulo: "", semanas: "", habilidades: HAB_DEF, dua: DUA_DEF, filas: [], curso_id: null, ...(id?.nuevo || {}) };
   }
-  const puedeEditar = yo.rol === "utp" || p.docente_id === yo.id;
+  const puedeEditar = !esDif() && (yo.rol === "utp" || p.docente_id === yo.id);
   const ro = puedeEditar ? "" : "disabled";
   let docentes = [];
   if (yo.rol === "utp") { const { data } = await sb.from("perfiles").select("id,nombre").order("nombre"); docentes = data || []; }
@@ -544,7 +554,8 @@ async function vEditor(id) {
     await cargarPrevios();
     p.unidad_titulo = tituloDe(p.unidad_n);
   };
-  let sucio = false;
+  let sucio = false, verPaci = 0;
+  const cachePaci = {};
 
   function dibujar() {
     const usados = new Set(p.filas.map(f => f.oa));
@@ -578,9 +589,12 @@ async function vEditor(id) {
         ${yo.rol === "utp" ? `<div style="grid-column:span 2"><label for="eDoc">Docente responsable</label><select id="eDoc">${docentes.map(d => `<option value="${esc(d.id)}" ${d.id === p.docente_id ? "selected" : ""}>${esc(d.nombre)}</option>`).join("")}</select></div>` : ""}
       </div>
     </div>
+    <div id="paciBox"></div>
     ${retroCard()}
     <div class="card hoja-wrap"><div class="hoja">${hoja(usados)}</div></div>`;
     enlazar();
+    const ver = ++verPaci;
+    cajaPaci(p, async () => !sucio && p.id ? true : puedeEditar ? await guardar() : true, () => ver === verPaci, cachePaci);
   }
 
   function retroCard() {
@@ -816,6 +830,299 @@ async function vEditor(id) {
     const mover = (i, d) => { const j = i + d; if (j < 0 || j >= p.filas.length) return; leer(); [p.filas[i], p.filas[j]] = [p.filas[j], p.filas[i]]; sucio = true; dibujar(); };
     document.querySelectorAll("[data-up]").forEach(b => b.onclick = () => mover(+b.dataset.up, -1));
     document.querySelectorAll("[data-down]").forEach(b => b.onclick = () => mover(+b.dataset.down, 1));
+  }
+  window.onbeforeunload = () => sucio ? true : undefined;
+  dibujar();
+}
+
+// ---------- PACI: planificación individual por estudiante ----------
+const esDif = () => yo?.rol === "diferencial";
+const ROLES = { docente: "Docente", diferencial: "Educador/a diferencial", utp: "UTP" };
+const ADECUACIONES = {
+  mantener: ["Mantener", "El mismo objetivo del curso, con apoyos de acceso"],
+  graduar: ["Graduar complejidad", "El mismo aprendizaje con menor o mayor complejidad"],
+  priorizar: ["Priorizar", "Se trabajan primero los aprendizajes más importantes"],
+  temporalizar: ["Temporalizar", "Más tiempo, o el objetivo dividido en etapas"],
+  enriquecer: ["Enriquecer", "Se agregan aprendizajes que el curso no tiene"],
+  eliminar: ["Eliminar", "Último recurso, con justificación obligatoria"]
+};
+const APOYOS = {
+  "Presentación de la información": ["Apoyo visual o pictogramas", "Instrucciones breves y paso a paso", "Texto ampliado o adaptado", "Lectura en voz alta o audio", "Material concreto"],
+  "Formas de respuesta": ["Respuesta oral", "Respuesta con dibujos o esquemas", "Uso de computador o tableta", "Selección de alternativas en vez de desarrollo", "Apoyo de un adulto para escribir"],
+  "Entorno": ["Ubicación cerca del docente", "Espacio con menos ruido o distractores", "Trabajo con tutor o compañero de apoyo", "Trabajo en grupo pequeño"],
+  "Tiempo y horario": ["Tiempo adicional", "Evaluación en varias sesiones", "Pausas durante la actividad", "Cambio de horario de la evaluación"]
+};
+const LOGROS = { "": "Sin registrar", logrado: "Logrado", proceso: "En proceso", porlograr: "Por lograr" };
+
+async function estudiantesPaci(cursoId) {
+  let q = sb.from("estudiantes_paci").select("*");
+  if (cursoId) q = q.eq("curso_id", cursoId).eq("activo", true);
+  const { data, error } = await q.order("nombre");
+  if (error) throw error;
+  return data;
+}
+async function planesPaci(filtro) {
+  let q = sb.from("planificaciones_paci").select("*,estudiantes_paci(nombre,curso_id,apoyos,apoyos_nota,vigencia,activo),perfiles!planificaciones_paci_docente_id_fkey(nombre)");
+  Object.entries(filtro || {}).forEach(([k, val]) => { q = q.eq(k, val); });
+  const { data, error } = await q.order("curso").order("asignatura").order("unidad_n");
+  if (error) throw error;
+  await ponerNombres(data);
+  return data;
+}
+// el educador diferencial no puede leer los perfiles (correos): recibe solo los nombres
+let nombresCache = null;
+async function ponerNombres(lista) {
+  if (!esDif()) return;
+  if (!nombresCache) { const { data } = await sb.rpc("nombres_docentes"); nombresCache = Object.fromEntries((data || []).map(d => [d.id, d.nombre])); }
+  lista.forEach(p => { p.perfiles = { nombre: nombresCache[p.docente_id] || "" }; });
+}
+function estadoPaci(p) {
+  if (!p.entregado_en) return { txt: "Borrador", cls: "" };
+  const vale = f => f && new Date(f) >= new Date(p.entregado_en);
+  if (vale(p.retro_en) && p.retro_estado === "aprobada") return { txt: "Aprobada por UTP", cls: "ok" };
+  if (vale(p.retro_en) && p.retro_estado === "observada") return { txt: "Con observaciones de UTP", cls: "warn" };
+  if (vale(p.pie_en) && p.pie_estado === "revisada") return { txt: "Revisada por PIE", cls: "info" };
+  if (vale(p.pie_en) && p.pie_estado === "observada") return { txt: "Con observaciones de PIE", cls: "warn" };
+  return { txt: "En revisión PIE", cls: "info" };
+}
+const filaPaci = (f, oa, nivel, asig) => ({ oa: f.oa || "", propio: !!f.propio, cod: f.propio ? "Objetivo propio" : corto(f.oa) + (nivel ? " · " + nivel : ""), base: oa ? oa.texto : f.texto || "",
+  tipo: "", motivo: "", texto: oa ? oa.texto : f.texto || "", ind: [...(f.ind ?? oa?.indicadores ?? [])].filter(x => x && x.trim()), foco: f.foco || "", logro: "" });
+// convierte las filas de la planificación del curso en filas para adaptar
+async function filasDesdeCurso(plan) {
+  const sal = [];
+  for (const f of plan.filas || []) {
+    if (f.propio) { if (f.texto?.trim()) sal.push(filaPaci(f)); continue; }
+    if (!f.oa) continue;
+    const { data } = await sb.from("curriculo_oa").select("codigo,texto,indicadores,nivel_slug").eq("codigo", f.oa).limit(1);
+    const oa = data?.[0];
+    sal.push(filaPaci(f, oa || { texto: "", indicadores: [] }, oa && oa.nivel_slug !== plan.nivel_slug ? nivelNombre(oa.nivel_slug) : ""));
+  }
+  return sal;
+}
+
+// recuadro que aparece en la planificación del curso
+async function cajaPaci(p, guardarCurso, vigente, cache) {
+  const caja = document.getElementById("paciBox");
+  if (!caja || !p.curso_id) return;
+  let ests, planes;
+  try {
+    const k = [p.curso_id, p.asignatura_slug, p.unidad_n, p.docente_id].join("|");
+    ests = cache[k]?.ests || await estudiantesPaci(p.curso_id);
+    planes = cache[k]?.planes || ests.length && p.asignatura_slug ? await planesPaci({ docente_id: p.docente_id, asignatura_slug: p.asignatura_slug, unidad_n: String(p.unidad_n) }) : [];
+    cache[k] = { ests, planes };
+  } catch (e) { if (caja.isConnected) caja.innerHTML = `<div class="card noprint"><p class="error">No se pudieron cargar los estudiantes con PACI: ${esc(e.message)}</p></div>`; return; }
+  if (!caja.isConnected || !vigente() || !ests.length) return;
+  const crea = p.docente_id === yo.id && !esDif();
+  caja.innerHTML = `<div class="card noprint paci"><h2>${ests.length === 1 ? "1 estudiante con PACI" : ests.length + " estudiantes con PACI"} en ${esc(p.curso)}</h2>
+    <p class="muted">Cada estudiante tiene su propia planificación para esta asignatura y unidad. Estos nombres no salen en la hoja impresa del curso.</p>
+    <div class="unis">${ests.map(e => { const pl = planes.find(x => x.estudiante_id === e.id), s = pl && estadoPaci(pl);
+      return `<div class="uni ${pl ? "" : "vacia"}"><div class="un">${esc(e.nombre)}</div>
+        ${s ? `<div><span class="pill ${s.cls}">${s.txt}</span></div><button class="mini pri" data-pabrir="${esc(pl.id)}">Abrir planificación PACI</button>`
+            : crea ? `<button class="mini" data-pcrear="${esc(e.id)}" ${p.asignatura_slug ? "" : "disabled"}>+ Adaptar esta unidad</button>` : `<span class="muted">Sin planificación PACI</span>`}</div>`; }).join("")}</div>
+    <p id="paciMsg" class="muted" style="margin-bottom:0"></p></div>`;
+  const avisar = t => { const m = document.getElementById("paciMsg") || document.getElementById("msg"); if (m) m.textContent = t; };
+  const antes = async () => { const r = await guardarCurso(); if (!r) avisar( "Primero hay que guardar la planificación del curso: " + document.getElementById("msg").textContent); return r; };
+  caja.querySelectorAll("[data-pabrir]").forEach(b => b.onclick = async () => { if (await antes()) render("paci", b.dataset.pabrir); });
+  caja.querySelectorAll("[data-pcrear]").forEach(b => b.onclick = async () => {
+    b.disabled = true;
+    if (!(await antes())) { b.disabled = false; return; }
+    const { data, error } = await sb.from("planificaciones_paci").insert({ estudiante_id: b.dataset.pcrear, docente_id: yo.id, asignatura_slug: p.asignatura_slug, asignatura: p.asignatura, nivel_slug: p.nivel_slug,
+      curso: p.curso, semestre: p.semestre, unidad_n: String(p.unidad_n), unidad_titulo: p.unidad_titulo || "", filas: await filasDesdeCurso(p) }).select("id").single();
+    if (error) { b.disabled = false; avisar("No se pudo crear: " + error.message); return; }
+    render("paci", data.id);
+  });
+}
+
+function tablaPaci(lista, conDocente) {
+  if (!lista.length) return `<p class="muted">Aún no hay planificaciones PACI.</p>`;
+  return `<div class="scroll"><table class="list"><tr><th>Estudiante</th><th>Curso</th>${conDocente ? "<th>Docente</th>" : ""}<th>Asignatura</th><th>Unidad</th><th>Estado</th><th></th></tr>
+    ${lista.map(p => { const s = estadoPaci(p); return `<tr><td>${esc(p.estudiantes_paci?.nombre)}</td><td>${esc(p.curso)}</td>${conDocente ? `<td>${esc(p.perfiles?.nombre)}</td>` : ""}<td>${esc(p.asignatura)}</td>
+      <td>U${esc(p.unidad_n)}${p.unidad_titulo ? ": " + esc(p.unidad_titulo) : ""}</td><td><span class="pill ${s.cls}">${s.txt}</span></td><td><button class="mini" data-pabrir="${esc(p.id)}">Abrir</button></td></tr>`; }).join("")}</table></div>`;
+}
+const enlazarPaci = () => document.querySelectorAll("[data-pabrir]").forEach(b => b.onclick = () => render("paci", b.dataset.pabrir));
+
+// pestaña de UTP (administra la nómina) y de educación diferencial (solo ve)
+async function vPaciLista(v) {
+  await cargarCursos();
+  const [ests, planes] = await Promise.all([estudiantesPaci(), planesPaci()]);
+  const utp = yo.rol === "utp", conEst = new Set(ests.map(e => e.curso_id));
+  const cursos = cursosCache.filter(c => utp || conEst.has(c.id)).sort((a, b) => ORDEN.indexOf(a.nivel_slug) - ORDEN.indexOf(b.nivel_slug) || a.orden - b.orden);
+  v.innerHTML = `<div class="card"><h2>Estudiantes con PACI por curso</h2>
+    <p class="muted">${utp ? "Agrega aquí a los estudiantes de cada curso. Aparecen automáticamente a los docentes cuando eligen ese curso. Escribe solo nombre y primer apellido: no anotes RUT ni diagnósticos." : "La Unidad Técnico-Pedagógica mantiene esta nómina."}</p>
+    <div class="grid g2">${cursos.map(c => `<div class="card" style="margin:0"><h3 style="margin-top:0">${esc(nombreCurso(c))}</h3>
+      ${ests.filter(e => e.curso_id === c.id).map(e => `<div class="row" style="margin-bottom:6px"><span style="flex:1">${esc(e.nombre)}${e.activo ? "" : ` <span class="pill">Archivado</span>`}<br><span class="muted">${e.apoyos.length ? e.apoyos.length + " apoyo(s) de acceso" : "Sin apoyos de acceso registrados"}</span></span>
+        <button class="mini" data-ficha="${esc(e.id)}">${utp ? "Editar ficha" : "Ver ficha"}</button></div>`).join("") || `<p class="muted">Sin estudiantes.</p>`}
+      ${utp ? `<form class="row" data-nest="${esc(c.id)}"><input placeholder="Nombre y primer apellido" maxlength="80" minlength="2" required aria-label="Nuevo estudiante de ${esc(nombreCurso(c))}" style="flex:1"><button class="mini pri">Agregar</button></form>` : ""}</div>`).join("") || `<p class="muted">Aún no hay estudiantes en la nómina.</p>`}</div>
+    <p id="peMsg" class="error"></p></div>
+    <div class="card"><h2>Planificaciones PACI</h2>${tablaPaci(planes, true)}</div>`;
+  enlazarPaci();
+  document.querySelectorAll("[data-nest]").forEach(f => f.onsubmit = async e => {
+    e.preventDefault(); const nombre = f.querySelector("input").value.trim(); if (nombre.length < 2) return;
+    const { error } = await sb.from("estudiantes_paci").insert({ curso_id: f.dataset.nest, nombre });
+    if (error) { peMsg.textContent = error.message; return; }
+    render();
+  });
+  document.querySelectorAll("[data-ficha]").forEach(b => b.onclick = () => fichaPaci(ests.find(e => e.id === b.dataset.ficha), planes.filter(p => p.estudiante_id === b.dataset.ficha).length));
+}
+function fichaPaci(e, nPlanes) {
+  const utp = yo.rol === "utp", ro = utp ? "" : "disabled";
+  $modal.innerHTML = `<div class="card ficha"><h2>Ficha PACI</h2>
+    <div class="grid g4"><div style="grid-column:span 2"><label for="fNom">Nombre y primer apellido</label><input id="fNom" maxlength="80" value="${esc(e.nombre)}" ${ro}></div>
+    <div><label for="fCur">Curso</label><select id="fCur" ${ro}>${cursosCache.map(c => `<option value="${esc(c.id)}" ${c.id === e.curso_id ? "selected" : ""}>${esc(nombreCurso(c))}</option>`).join("")}</select></div>
+    <div><label for="fVig">Tiempo de aplicación</label><select id="fVig" ${ro}>${["Anual", "Primer Semestre", "Segundo Semestre"].map(x => `<option ${x === e.vigencia ? "selected" : ""}>${x}</option>`).join("")}</select></div></div>
+    <h3>Apoyos de acceso</h3><p class="muted">Se muestran en todas las asignaturas del estudiante.</p>
+    <div class="grid g2">${Object.entries(APOYOS).map(([t, l]) => `<fieldset><legend>${esc(t)}</legend>${l.map(x => `<label class="check"><input type="checkbox" data-ap value="${esc(x)}" ${e.apoyos.includes(x) ? "checked" : ""} ${ro}> ${esc(x)}</label>`).join("")}</fieldset>`).join("")}</div>
+    <p><label for="fNota">Otros apoyos</label><textarea id="fNota" style="min-height:60px" ${ro} placeholder="Describe el apoyo, no el diagnóstico">${esc(e.apoyos_nota)}</textarea></p>
+    <div class="row">${utp ? `<button class="pri" id="fGu">Guardar</button>` : ""}<button id="fCe">Cerrar</button><span style="flex:1"></span>${utp ? `<button id="fAr">${e.activo ? "Archivar" : "Reactivar"}</button><button class="del" id="fEl">Eliminar</button>` : ""}</div>
+    <p id="fMsg" class="error"></p></div>`;
+  $modal.classList.remove("hidden");
+  const cerrar = () => { $modal.classList.add("hidden"); $modal.innerHTML = ""; };
+  document.getElementById("fCe").onclick = cerrar;
+  if (!utp) return;
+  const aplicar = async cambios => { const { error } = await sb.from("estudiantes_paci").update(cambios).eq("id", e.id); if (error) { document.getElementById("fMsg").textContent = error.message; return; } cerrar(); render(); };
+  document.getElementById("fGu").onclick = () => aplicar({ nombre: fNom.value.trim(), curso_id: fCur.value, vigencia: fVig.value, apoyos: [...$modal.querySelectorAll("[data-ap]:checked")].map(i => i.value), apoyos_nota: fNota.value.trim() });
+  document.getElementById("fAr").onclick = () => aplicar({ activo: !e.activo });
+  document.getElementById("fEl").onclick = async () => {
+    if (!(await confirmar(`¿Eliminar a ${e.nombre}${nPlanes ? ` y sus ${nPlanes} planificación(es) PACI` : ""}? No se puede deshacer. Si solo quieres ocultarlo, usa «Archivar».`))) return;
+    const { error } = await sb.from("estudiantes_paci").delete().eq("id", e.id);
+    if (error) alertaVista(document.getElementById("vista"), error.message); else render();
+  };
+}
+
+// elegir un OA de cualquier nivel (también anteriores) para agregarlo a la planificación PACI
+async function elegirOA(p, usados) {
+  const idx = await cargarIndice();
+  const asigs = [...new Map(idx.map(i => [i.asignatura_slug, i.asignatura])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
+  const nivelesDe = a => idx.filter(i => i.asignatura_slug === a && i.total).map(i => i.nivel_slug).sort((x, y) => ORDEN.indexOf(x) - ORDEN.indexOf(y));
+  let a = asigs.some(x => x[0] === p.asignatura_slug) ? p.asignatura_slug : asigs[0][0], n = nivelesDe(a).includes(p.nivel_slug) ? p.nivel_slug : nivelesDe(a).at(-1);
+  return new Promise(res => {
+    const fin = x => { $modal.classList.add("hidden"); $modal.innerHTML = ""; res(x); };
+    const pintar = async () => {
+      const oas = await curriculo(a, n);
+      $modal.innerHTML = `<div class="card ficha"><h2>Agregar un OA</h2><p class="muted">Puedes elegir objetivos de este nivel o de niveles anteriores.</p>
+        <div class="grid g2"><div><label for="oA">Asignatura</label><select id="oA">${asigs.map(([k, t]) => `<option value="${esc(k)}" ${k === a ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></div>
+        <div><label for="oN">Nivel</label><select id="oN">${nivelesDe(a).map(k => `<option value="${esc(k)}" ${k === n ? "selected" : ""}>${esc(nivelNombre(k))}</option>`).join("")}</select></div></div>
+        <div class="oalista">${oas.map((o, i) => `<button data-o="${i}" ${usados.has(o.codigo) ? "disabled" : ""}><b>${esc(corto(o.codigo))}</b> ${esc(o.texto.slice(0, 220))}${o.texto.length > 220 ? "…" : ""}</button>`).join("")}</div>
+        <button id="oX">Cancelar</button></div>`;
+      $modal.classList.remove("hidden");
+      oA.onchange = () => { a = oA.value; n = nivelesDe(a).includes(n) ? n : nivelesDe(a).at(-1); pintar(); };
+      oN.onchange = () => { n = oN.value; pintar(); };
+      oX.onclick = () => fin(null);
+      $modal.querySelectorAll("[data-o]").forEach(b => b.onclick = () => { const o = oas[+b.dataset.o]; fin(filaPaci({ oa: o.codigo }, o, n !== p.nivel_slug || a !== p.asignatura_slug ? (a !== p.asignatura_slug ? asigs.find(x => x[0] === a)[1] + " " : "") + nivelNombre(n) : "")); });
+    };
+    pintar();
+  });
+}
+
+async function vPaci(id) {
+  $app.innerHTML = `<p class="muted">Cargando planificación PACI…</p>`;
+  const p = (await planesPaci({ id }))[0];
+  if (!p) throw new Error("Esta planificación PACI no existe o no tienes acceso.");
+  const est = p.estudiantes_paci, edita = !esDif() && (yo.rol === "utp" || p.docente_id === yo.id), ro = edita ? "" : "disabled";
+  // OA que el curso agregó después de crear esta planificación: se avisa, nunca se sobrescribe lo adaptado
+  let nuevas = [], cursoPlan = null;
+  {
+    const { data } = await sb.from("planificaciones").select("id,nivel_slug,filas").eq("docente_id", p.docente_id).eq("asignatura_slug", p.asignatura_slug).eq("curso_id", est.curso_id).eq("unidad_n", p.unidad_n).limit(1);
+    cursoPlan = data?.[0];
+    const tengo = new Set(p.filas.map(f => f.oa).filter(Boolean));
+    if (edita) nuevas = (cursoPlan?.filas || []).filter(f => f.oa && !tengo.has(f.oa));
+  }
+  let sucio = false;
+  const apoyos = [...est.apoyos, ...(est.apoyos_nota ? [est.apoyos_nota] : [])];
+  const area = (k, i, val, ph, alto) => edita ? `<textarea class="screen-only" data-pf="${k}:${i}" placeholder="${esc(ph)}" style="min-height:${alto}px">${esc(val)}</textarea><div class="foco-print print-only">${esc(val)}</div>` : `<div class="foco-print">${esc(val)}</div>`;
+  const campo = (k, ph) => edita ? `<textarea class="screen-only" data-pc="${k}" placeholder="${esc(ph)}" style="min-height:50px">${esc(p[k])}</textarea><span class="print-only foco-print">${esc(p[k])}</span>` : `<span class="foco-print">${esc(p[k])}</span>`;
+  const mensaje = t => { const m = document.getElementById("msg"); if (m) m.textContent = t; };
+
+  function filaHtml(f, i) {
+    return `<tr><td><div class="oa-cod">${esc(f.cod)}</div><div class="oa-txt">${esc(f.base)}</div>
+        ${edita ? `<div class="editbar"><button class="mini" data-pup="${i}" aria-label="Subir">↑</button><button class="mini" data-pdn="${i}" aria-label="Bajar">↓</button><button class="mini del" data-prm="${i}">Quitar</button></div>` : ""}</td>
+      <td>${edita ? `<select class="oaselect screen-only" data-ptipo="${i}" aria-label="Tipo de adecuación"><option value="">Elige la adecuación…</option>${Object.entries(ADECUACIONES).map(([k, [t]]) => `<option value="${k}" ${f.tipo === k ? "selected" : ""}>${t}</option>`).join("")}</select>` : ""}
+        <div class="oa-cod ${edita ? "print-only" : ""}">${esc(ADECUACIONES[f.tipo]?.[0] || "Sin definir")}</div>
+        ${f.tipo ? `<p class="muted noprint" style="margin:4px 0">${esc(ADECUACIONES[f.tipo][1])}.</p>` : ""}
+        ${f.tipo === "eliminar" ? `<p class="aviso noprint">El Decreto 83 pide evitar la eliminación de aprendizajes básicos imprescindibles, como la lectoescritura y las operaciones matemáticas.</p>` : ""}
+        ${f.tipo && f.tipo !== "mantener" ? area("motivo", i, f.motivo, "Motivo de la adecuación", 60) : ""}</td>
+      ${f.tipo === "eliminar" ? `<td colspan="3" class="muted">Este objetivo no se trabaja con el estudiante en esta unidad.</td>` : `
+      <td>${area("texto", i, f.texto, "Objetivo adaptado al estudiante", 90)}
+        <div class="indic"><b>Indicadores</b>${edita ? `<textarea class="screen-only" data-pind="${i}" placeholder="Un indicador por línea" style="min-height:90px" aria-label="Indicadores, uno por línea">${esc(f.ind.join("\n"))}</textarea>` : ""}
+        <ul class="ind ${edita ? "print-only" : ""}">${f.ind.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div></td>
+      <td>${area("foco", i, f.foco, "Actividades, y cómo se evaluará al estudiante", 180)}</td>
+      <td>${edita ? `<select class="oaselect screen-only" data-plogro="${i}" aria-label="Logro">${Object.entries(LOGROS).map(([k, t]) => `<option value="${k}" ${f.logro === k ? "selected" : ""}>${t}</option>`).join("")}</select>` : ""}<span class="${edita ? "print-only" : ""}">${f.logro ? LOGROS[f.logro] : ""}</span></td>`}</tr>`;
+  }
+  function revision(quien, estado, obs, fecha, opciones, puede, pre) {
+    const vig = fecha && p.entregado_en && new Date(fecha) >= new Date(p.entregado_en);
+    return `<div><h3 style="margin-top:0">${quien}</h3>${puede && p.entregado_en ? `<label for="${pre}E">Estado</label><select id="${pre}E">${Object.entries(opciones).map(([k, t]) => `<option value="${k}" ${estado === k ? "selected" : ""}>${t}</option>`).join("")}</select>
+      <label for="${pre}O" style="margin-top:8px">Observaciones para el docente</label><textarea id="${pre}O" style="min-height:70px">${esc(obs)}</textarea><p><button class="pri" id="${pre}G">Guardar</button> <span class="error" id="${pre}M"></span></p>`
+      : estado ? `<p><span class="pill ${estado === "observada" ? "warn" : "ok"}">${opciones[estado]}</span> <span class="muted">${new Date(fecha).toLocaleDateString("es-CL")}${vig ? "" : " (versión anterior)"}</span></p><div class="foco-print">${esc(obs)}</div>`
+      : `<p class="muted">${p.entregado_en ? "Pendiente." : "El docente aún no la envía a revisión."}</p>`}</div>`;
+  }
+  function dibujar() {
+    const s = estadoPaci(p);
+    $app.innerHTML = `<div class="card noprint"><div class="row"><button id="pVol">← Volver</button>${cursoPlan ? `<button id="pCur">Ver planificación del curso</button>` : ""}<span style="flex:1"></span><span class="pill ${s.cls}">${s.txt}</span>
+      ${edita ? `<button class="pri" id="pGua">Guardar</button>` : ""}${edita && p.docente_id === yo.id ? `<button class="pri" id="pEnv">${p.entregado_en ? "Reenviar a revisión" : "Enviar a revisión"}</button>` : ""}
+      <button id="pImp">Imprimir (horizontal)</button>${edita ? `<button class="del" id="pBor">Eliminar</button>` : ""}<span id="msg" class="muted"></span></div>
+      ${edita ? "" : `<p class="muted">Vista de solo lectura: esta planificación es de ${esc(p.perfiles?.nombre)}.</p>`}</div>
+    ${nuevas.length ? `<div class="aviso noprint">La planificación del curso tiene ${nuevas.length} OA que no están aquí. <button class="mini" id="pNue">Agregarlos para adaptar</button></div>` : ""}
+    <div class="card noprint"><h2>Revisión</h2><div class="grid g2">
+      ${revision("Educación diferencial (PIE)", p.pie_estado, p.pie_obs, p.pie_en, { revisada: "Revisada", observada: "Con observaciones" }, esDif(), "rp")}
+      ${revision("Unidad Técnico-Pedagógica", p.retro_estado, p.retro, p.retro_en, { aprobada: "Aprobada", observada: "Con observaciones" }, yo.rol === "utp", "ru")}</div></div>
+    <div class="card hoja-wrap"><div class="hoja">
+      <div class="enc0"><img src="logo.png" alt=""><div><div class="titulo">PLAN DE ADECUACIONES CURRICULARES INDIVIDUALIZADO (PACI) 2027</div><div class="sub">LICEO POLIVALENTE NAHUELBUTA DE CONTULMO | UNIDAD TÉCNICO-PEDAGÓGICA</div></div><img src="logo.png" alt="" style="visibility:hidden"></div>
+      <table class="enc"><tr><td><b>ESTUDIANTE:</b> ${esc(est.nombre)}</td><td><b>CURSO:</b> ${esc(p.curso)}</td><td><b>ASIGNATURA:</b> ${esc(p.asignatura)}</td><td><b>DOCENTE:</b> ${esc(p.perfiles?.nombre)}</td></tr>
+        <tr><td colspan="2"><b>UNIDAD N.° / TÍTULO:</b> ${esc(p.unidad_n)}${p.unidad_titulo ? ": " + esc(p.unidad_titulo) : ""}</td><td><b>PERÍODO:</b> ${esc(p.semestre)}</td><td><b>TIEMPO DE APLICACIÓN:</b> ${esc(est.vigencia)}</td></tr>
+        <tr><td colspan="4"><b>APOYOS DE ACCESO:</b> ${apoyos.length ? esc(apoyos.join(" · ")) : `<span class="muted">Sin apoyos registrados en la ficha.</span>`}</td></tr>
+        <tr><td colspan="4"><b>ESTRATEGIAS Y RECURSOS EN ESTA ASIGNATURA:</b> ${campo("estrategias", "Estrategias metodológicas, materiales y personas que apoyan")}</td></tr></table>
+      <div class="scroll"><table class="plan paci" style="margin-top:6px"><colgroup><col style="width:20%"><col style="width:17%"><col style="width:29%"><col style="width:24%"><col style="width:10%"></colgroup>
+        <thead><tr><th>OBJETIVO DE REFERENCIA</th><th>ADECUACIÓN<small>(Tipo y motivo)</small></th><th>OBJETIVO E INDICADORES ADAPTADOS</th><th>ACTIVIDADES Y EVALUACIÓN</th><th>LOGRO</th></tr></thead>
+        <tbody>${p.filas.map(filaHtml).join("")}
+        ${edita ? `<tr class="noprint"><td colspan="5"><button id="pOA">+ Agregar OA (también de niveles anteriores)</button> <button id="pPro">+ Objetivo propio</button></td></tr>` : ""}
+        <tr class="dua"><td colspan="5"><b>Resultados y ajustes al cerrar la unidad:</b> ${campo("cierre", "Qué logró, qué se ajusta para la próxima unidad")}</td></tr></tbody></table></div>
+    </div></div>`;
+    enlazar();
+  }
+  async function guardar() {
+    mensaje("Guardando…");
+    p.filas.forEach(f => { f.ind = f.ind.map(x => x.trim()).filter(Boolean); });
+    const { error } = await sb.from("planificaciones_paci").update({ filas: p.filas, estrategias: p.estrategias, cierre: p.cierre }).eq("id", p.id);
+    if (error) { mensaje("Error al guardar: " + error.message); return false; }
+    sucio = false; mensaje("Guardado ✓ " + new Date().toLocaleTimeString("es-CL", { hour: "2-digit", minute: "2-digit" })); return true;
+  }
+  function enlazar() {
+    const g = i => document.getElementById(i), todos = (s, fn) => document.querySelectorAll(s).forEach(fn);
+    const marcar = () => { sucio = true; mensaje("Cambios sin guardar"); }, cambio = () => { sucio = true; dibujar(); mensaje("Cambios sin guardar"); };
+    const salir = async (...a) => { if (sucio && !(await confirmar("Hay cambios sin guardar. ¿Salir de todos modos?"))) return; sucio = false; render(...a); };
+    g("pVol").onclick = () => salir();
+    if (g("pCur")) g("pCur").onclick = () => salir("editar", cursoPlan.id);
+    g("pImp").onclick = () => { const s = sucio; dibujar(); if (s) mensaje("Cambios sin guardar"); setTimeout(() => window.print(), 80); };
+    if (g("rpG")) g("rpG").onclick = async () => { const { data, error } = await sb.rpc("revisar_paci", { plan: p.id, estado: g("rpE").value, obs: g("rpO").value });
+      if (error) { g("rpM").textContent = error.message; return; } Object.assign(p, { pie_estado: g("rpE").value, pie_obs: g("rpO").value, pie_en: data }); dibujar(); mensaje("Revisión guardada ✓"); };
+    if (g("ruG")) g("ruG").onclick = async () => {
+      if (sucio && !(await guardar())) return;
+      const c = { retro_estado: g("ruE").value, retro: g("ruO").value, retro_en: new Date().toISOString(), retro_por: yo.id };
+      const { data, error } = await sb.from("planificaciones_paci").update(c).eq("id", p.id).select("retro_en").single();
+      if (error) { g("ruM").textContent = error.message; return; } Object.assign(p, c, data); dibujar(); mensaje("Retroalimentación guardada ✓"); };
+    if (!edita) return;
+    g("pGua").onclick = guardar;
+    if (g("pEnv")) g("pEnv").onclick = async () => {
+      const falta = !p.filas.length ? "Agrega al menos un objetivo." : p.filas.some(f => !f.tipo) ? "Elige la adecuación de cada objetivo." : p.filas.some(f => f.tipo !== "mantener" && !f.motivo.trim()) ? "Escribe el motivo de cada adecuación." : p.filas.some(f => f.tipo !== "eliminar" && !f.texto.trim()) ? "Hay un objetivo adaptado sin texto." : "";
+      if (falta) { mensaje(falta); return; }
+      if (!(await guardar())) return;
+      const { data, error } = await sb.from("planificaciones_paci").update({ entregado_en: new Date().toISOString() }).eq("id", p.id).select("entregado_en").single();   // la hora la pone la base de datos
+      if (error) { mensaje("Error al enviar: " + error.message); return; }
+      p.entregado_en = data.entregado_en; dibujar(); mensaje("Enviada a revisión ✓");
+    };
+    g("pBor").onclick = async () => { if (!(await confirmar("¿Eliminar esta planificación PACI? No se puede deshacer."))) return; const { error } = await sb.from("planificaciones_paci").delete().eq("id", p.id); if (error) { mensaje(error.message); return; } sucio = false; render(); };
+    if (g("pNue")) g("pNue").onclick = async () => { p.filas.push(...await filasDesdeCurso({ nivel_slug: cursoPlan.nivel_slug, filas: nuevas })); nuevas = []; cambio(); };
+    g("pOA").onclick = async () => { const f = await elegirOA(p, new Set(p.filas.map(x => x.oa).filter(Boolean))); if (f) { p.filas.push(f); cambio(); } };
+    g("pPro").onclick = () => { p.filas.push(filaPaci({ propio: true })); cambio(); };
+    todos("[data-pf]", t => t.oninput = () => { const [k, i] = t.dataset.pf.split(":"); p.filas[+i][k] = t.value; marcar(); });
+    todos("[data-pc]", t => t.oninput = () => { p[t.dataset.pc] = t.value; marcar(); });
+    todos("[data-pind]", t => t.oninput = () => { p.filas[+t.dataset.pind].ind = t.value.split("\n"); marcar(); });
+    todos("[data-ptipo]", t => t.onchange = () => { p.filas[+t.dataset.ptipo].tipo = t.value; cambio(); });
+    todos("[data-plogro]", t => t.onchange = () => { p.filas[+t.dataset.plogro].logro = t.value; marcar(); });
+    todos("[data-prm]", b => b.onclick = async () => { if (!(await confirmar("¿Quitar este objetivo de la planificación PACI?"))) return; p.filas.splice(+b.dataset.prm, 1); cambio(); });
+    const mover = (i, d) => { const j = i + d; if (j < 0 || j >= p.filas.length) return; [p.filas[i], p.filas[j]] = [p.filas[j], p.filas[i]]; cambio(); };
+    todos("[data-pup]", b => b.onclick = () => mover(+b.dataset.pup, -1));
+    todos("[data-pdn]", b => b.onclick = () => mover(+b.dataset.pdn, 1));
   }
   window.onbeforeunload = () => sucio ? true : undefined;
   dibujar();
