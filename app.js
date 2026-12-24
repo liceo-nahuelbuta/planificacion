@@ -75,9 +75,11 @@ function cabecera() {
 document.getElementById("btnSalir").onclick = async () => { await sb.auth.signOut(); yo = null; render(); };
 
 // ---------- datos ----------
+let debeCambiarClave = false;   // la cuenta ingresó con una clave temporal entregada por UTP
 async function cargarPerfil() {
   const { data: { session } } = await sb.auth.getSession();
   if (!session) { yo = null; return; }
+  debeCambiarClave = !!session.user.user_metadata?.cambiar_clave;
   const { data } = await sb.from("perfiles").select("*").eq("id", session.user.id).single();
   yo = data || null;
 }
@@ -173,6 +175,7 @@ async function render(vista, arg) {
   cabecera();
   try {
     if (!yo) return vLogin();
+    if (debeCambiarClave) return vNuevaClave(true);
     if (!yo.aprobado && yo.rol !== "utp") return vPendiente();
     if (vista === "editar") return await vEditor(arg);
     if (vista === "paci") return await vPaci(arg);
@@ -229,16 +232,15 @@ function vLogin() {
   </div></div>`;
   const lerr = document.getElementById("lerr"), rerr = document.getElementById("rerr");
   document.getElementById("fIn").onsubmit = async e => {
-    e.preventDefault(); lerr.textContent = "";
+    e.preventDefault(); lerr.className = "error"; lerr.textContent = "";
     const { error } = await sb.auth.signInWithPassword({ email: lc.value.trim(), password: lk.value });
     if (error) { lerr.textContent = /confirm/i.test(error.message) ? "Debes confirmar tu correo antes de ingresar (revisa tu bandeja)." : "Correo o contraseña incorrectos."; return; }
     await cargarPerfil(); render();
   };
-  document.getElementById("bOlvido").onclick = async () => {
-    lerr.textContent = "";
-    if (!lc.value.trim()) { lerr.textContent = "Escribe tu correo arriba y vuelve a presionar."; return; }
-    const { error } = await sb.auth.resetPasswordForEmail(lc.value.trim(), { redirectTo: location.origin + location.pathname });
-    lerr.textContent = error ? "No se pudo enviar el correo: " + error.message : "Te enviamos un correo para restablecer la contraseña.";
+  // recuperación sin correo: UTP entrega una clave temporal desde la pestaña Docentes
+  document.getElementById("bOlvido").onclick = () => {
+    lerr.className = "muted";
+    lerr.textContent = "Pídele a la Unidad Técnico-Pedagógica una clave temporal. Ingresa con ella y la plataforma te pedirá crear una contraseña nueva.";
   };
   document.getElementById("fReg").onsubmit = async e => {
     e.preventDefault(); rerr.textContent = "";
@@ -250,14 +252,18 @@ function vLogin() {
     await cargarPerfil(); render();
   };
 }
-async function vNuevaClave() {
+async function vNuevaClave(temporal) {
   $app.innerHTML = `<form class="card centro" id="fNc" style="max-width:440px"><h2>Nueva contraseña</h2>
-    <label for="nc">Contraseña nueva</label><input id="nc" type="password" minlength="6" required autocomplete="new-password">
+    ${temporal ? `<p class="muted">Ingresaste con una clave temporal. Crea tu propia contraseña para continuar.</p>` : ""}
+    <label for="nc">Contraseña nueva (mínimo 6 caracteres)</label><input id="nc" type="password" minlength="6" required autocomplete="new-password">
+    <label for="nc2">Repite la contraseña</label><input id="nc2" type="password" minlength="6" required autocomplete="new-password">
     <p><button class="pri">Guardar</button></p><div id="ncerr" class="error"></div></form>`;
   document.getElementById("fNc").onsubmit = async e => {
     e.preventDefault();
-    const { error } = await sb.auth.updateUser({ password: nc.value });
-    if (error) { ncerr.textContent = error.message; return; }
+    if (nc.value !== nc2.value) { ncerr.textContent = "Las contraseñas no coinciden."; return; }
+    const { error } = await sb.auth.updateUser({ password: nc.value, data: { cambiar_clave: false } });
+    if (error) { ncerr.textContent = /different|same/i.test(error.message) ? "La contraseña nueva debe ser distinta de la temporal." : error.message; return; }
+    debeCambiarClave = false;
     await cargarPerfil(); render();
   };
 }
@@ -394,12 +400,13 @@ async function vDocentes(v) {
   const pend = data.filter(p => !p.aprobado && p.rol !== "utp").length;
   v.innerHTML = `<div class="card"><h2>Docentes registrados</h2>
    ${pend ? `<div class="aviso">${pend} cuenta(s) esperan aprobación.</div>` : ""}
-   <div class="scroll"><table class="list"><tr><th>Nombre</th><th>Correo</th><th>Asignaturas</th><th>Registro</th><th>Estado</th><th>Rol</th></tr>
+   <div class="scroll"><table class="list"><tr><th>Nombre</th><th>Correo</th><th>Asignaturas</th><th>Registro</th><th>Estado</th><th>Rol</th><th>Contraseña</th></tr>
    ${data.map(p => { const ok = p.aprobado || p.rol === "utp";
      return `<tr><td>${esc(p.nombre)}</td><td>${esc(p.correo)}</td><td>${esc(p.asignaturas)}</td><td class="muted">${new Date(p.creado).toLocaleDateString("es-CL")}</td>
      <td>${ok ? `<span class="pill ok">Aprobada</span>${p.id !== yo.id ? ` <button class="mini del" data-apr="${esc(p.id)}" data-v="0">Suspender</button>` : ""}`
               : `<span class="pill">Pendiente</span> <button class="mini pri" data-apr="${esc(p.id)}" data-v="1">Aprobar</button>`}</td>
-     <td><select data-rol="${esc(p.id)}" ${p.id === yo.id ? "disabled" : ""} aria-label="Rol"><option value="docente" ${p.rol === "docente" ? "selected" : ""}>Docente</option><option value="diferencial" ${p.rol === "diferencial" ? "selected" : ""}>Educador/a diferencial</option><option value="utp" ${p.rol === "utp" ? "selected" : ""}>UTP</option></select></td></tr>`; }).join("")}
+     <td><select data-rol="${esc(p.id)}" ${p.id === yo.id ? "disabled" : ""} aria-label="Rol"><option value="docente" ${p.rol === "docente" ? "selected" : ""}>Docente</option><option value="diferencial" ${p.rol === "diferencial" ? "selected" : ""}>Educador/a diferencial</option><option value="utp" ${p.rol === "utp" ? "selected" : ""}>UTP</option></select></td>
+     <td>${p.id !== yo.id ? `<button class="mini" data-clave="${esc(p.id)}" data-nom="${esc(p.nombre)}" title="Para quien olvidó su contraseña">Clave temporal</button>` : ""}</td></tr>`; }).join("")}
    </table></div><p class="muted">Solo las cuentas aprobadas pueden ver y crear planificaciones. Un usuario UTP ve, edita y reasigna todas las planificaciones. Un educador diferencial ve todas, sin crear ni editar, y registra la revisión PIE de las planificaciones PACI.</p></div>
    <div class="card"><h2>Respaldo de la plataforma</h2>
    <p class="muted">Cada día se guarda una copia automática en un lugar privado. Aquí puedes descargar una copia completa en este momento. Contiene datos de docentes y estudiantes: guárdala en un lugar seguro y no la compartas. No incluye contraseñas.</p>
@@ -409,6 +416,19 @@ async function vDocentes(v) {
     const cambios = { rol: s.value }; if (s.value !== "docente") cambios.aprobado = true;
     const { error } = await sb.from("perfiles").update(cambios).eq("id", s.dataset.rol);
     if (error) alertaVista(v, error.message); else render();
+  });
+  document.querySelectorAll("[data-clave]").forEach(b => b.onclick = async () => {
+    if (!(await confirmar(`¿Crear una clave temporal para ${b.dataset.nom}? Su contraseña actual dejará de funcionar y deberá crear una nueva al ingresar.`))) return;
+    b.disabled = true;
+    const { data, error } = await sb.functions.invoke("clave-temporal", { body: { id: b.dataset.clave } });
+    b.disabled = false;
+    if (error || !data?.clave) { let m = error?.message || "Error desconocido"; try { m = (await error.context.json()).error || m; } catch (_) {} alertaVista(v, "No se pudo crear la clave temporal: " + m); return; }
+    $modal.innerHTML = `<div class="card"><h2>Clave temporal</h2><p>Entrégale esta clave a <b>${esc(b.dataset.nom)}</b> de forma personal (no por un grupo):</p>
+      <p style="font-size:26px;font-weight:700;letter-spacing:3px;text-align:center;font-family:monospace">${esc(data.clave)}</p>
+      <p class="muted">Al ingresar con ella, la plataforma le pedirá crear su propia contraseña. Esta clave no se vuelve a mostrar.</p>
+      <div class="row"><button class="pri" id="mOk">Listo</button></div></div>`;
+    $modal.classList.remove("hidden");
+    document.getElementById("mOk").onclick = () => { $modal.classList.add("hidden"); $modal.innerHTML = ""; };
   });
   document.querySelectorAll("[data-apr]").forEach(b => b.onclick = async () => {
     const { error } = await sb.from("perfiles").update({ aprobado: b.dataset.v === "1" }).eq("id", b.dataset.apr);
