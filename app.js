@@ -31,7 +31,7 @@ const LETRAS = ["A","B","C","D","E"];
 const SEMESTRES = ["Primer Semestre","Segundo Semestre","Anual"];
 const HAB_DEF = "Identificar, comprender, aplicar, analizar, evaluar y crear.";
 const DUA_DEF = "Trabajo colaborativo docente–PIE mediante soportes variados y modelamiento; flexibilidad en productos, apoyos y tiempos; contextualización, codocencia, retroalimentación oportuna y PACI según necesidad.";
-const PROPOSITO = "organizar la cobertura curricular de la unidad de manera práctica y flexible, explicitando la relación entre los Objetivos de Aprendizaje, la totalidad de sus indicadores de evaluación, los propósitos breves por bloque de clase y el tiempo pedagógico asignado para facilitar el seguimiento técnico-pedagógico.";
+const PROPOSITO = "organizar la cobertura curricular de la unidad de manera práctica y flexible, explicitando la relación entre los Objetivos de Aprendizaje, los indicadores de evaluación seleccionados y ajustados por el docente, los propósitos breves por bloque de clase y el tiempo pedagógico asignado para facilitar el seguimiento técnico-pedagógico.";
 
 const $app = document.getElementById("app");
 const $modal = document.getElementById("modal");
