@@ -606,6 +606,29 @@ async function vEditor(id) {
     p.unidad_titulo = tituloDe(p.unidad_n);
   };
   let sucio = false, verPaci = 0;
+  // planificar por nivel: una unidad para varios cursos del mismo nivel (comparten "grupo"); luego se ajusta cada curso
+  const extras = new Set();   // cursos adicionales marcados al crear
+  let hermanos = [];          // otras planificaciones del mismo grupo
+  const cargarHermanos = async () => {
+    hermanos = [];
+    if (!p.id || !p.grupo) return;
+    const { data } = await sb.from("planificaciones").select("id,curso,curso_id,entregado_en,retro_estado,filas").eq("grupo", p.grupo).neq("id", p.id).order("curso");
+    hermanos = data || [];
+  };
+  await cargarHermanos();
+  const nivelBox = () => {
+    if (!puedeEditar || !p.nivel_slug) return "";
+    if (!p.id) {
+      const otros = cursosDe(p.nivel_slug).filter(c => c.id !== p.curso_id);
+      if (!otros.length || !p.curso_id) return "";
+      return `<div class="grupo noprint"><b>👥 ¿Haces esta misma unidad en otros cursos de ${esc(nivelNombre(p.nivel_slug))}?</b> Márcalos y se guardará igual para todos. Después podrás ajustar cada curso por separado.
+        <div class="row" style="margin-top:6px;flex-wrap:wrap">${otros.map(c => `<label class="check" style="margin:0 12px 0 0"><input type="checkbox" data-extra="${esc(c.id)}" ${extras.has(c.id) ? "checked" : ""}> ${esc(nombreCurso(c))}</label>`).join("")}</div></div>`;
+    }
+    if (!hermanos.length) return "";
+    return `<div class="grupo noprint"><b>👥 Esta unidad se planificó junto con: ${hermanos.map(h => esc(h.curso)).join(", ")}.</b>
+      «Guardar» cambia solo este curso (${esc(p.curso)}). Si quieres pasar estos cambios a los demás cursos, usa el botón.
+      <div style="margin-top:6px"><button id="bTodos">Guardar en todos los cursos (${hermanos.length + 1})</button></div></div>`;
+  };
   const cachePaci = {};
 
   function dibujar() {
@@ -639,6 +662,7 @@ async function vEditor(id) {
         <div><label for="eSe">Duración (semanas)</label><input id="eSe" type="number" min="0" value="${esc(p.semanas)}" ${ro}></div>
         ${yo.rol === "utp" ? `<div style="grid-column:span 2"><label for="eDoc">Docente responsable</label><select id="eDoc">${docentes.map(d => `<option value="${esc(d.id)}" ${d.id === p.docente_id ? "selected" : ""}>${esc(d.nombre)}</option>`).join("")}</select></div>` : ""}
       </div>
+      ${nivelBox()}
       <p class="muted noprint" id="semAyuda" style="margin:10px 0 0;font-size:13px"><b>Período / semestre:</b> cada planificación es <b>una unidad</b>, no el año completo. Marca cuándo enseñas esta unidad: <b>Primer Semestre</b> o <b>Segundo Semestre</b> según corresponda (si la unidad cruza ambos, marca el semestre en que comienza). Usa <b>Anual</b> solo si la unidad se trabaja durante todo el año, como puede pasar en un taller. Esta opción no cambia los OA, las horas ni la cobertura.</p>
     </div>
     <div id="paciBox"></div>
@@ -765,13 +789,30 @@ async function vEditor(id) {
     if (!p.curso) { msg.textContent = "Elige el curso."; return false; }
     const fila = { docente_id: p.docente_id, asignatura_slug: p.asignatura_slug, nivel_slug: p.nivel_slug, asignatura: p.asignatura, letra: p.letra, curso_id: p.curso_id, curso: p.curso,
       semestre: p.semestre, unidad_n: p.unidad_n, unidad_titulo: p.unidad_titulo, semanas: p.semanas, habilidades: p.habilidades, dua: p.dua, filas: p.filas };
+    const otrosCursos = !p.id ? [...extras].filter(id => id !== p.curso_id && cursosDe(p.nivel_slug).some(c => c.id === id)) : [];
+    if (otrosCursos.length && !p.grupo) p.grupo = crypto.randomUUID();
+    if (p.grupo) fila.grupo = p.grupo;
     msg.textContent = "Guardando…";
     const r = p.id ? await sb.from("planificaciones").update(fila).eq("id", p.id).select("id").single()
                    : await sb.from("planificaciones").insert(fila).select("id").single();
     if (r.error) { msg.textContent = "Error al guardar: " + r.error.message; return false; }
     const nuevo = !p.id; p.id = r.data.id; sucio = false;
+    let extraMsg = "";
+    if (nuevo && otrosCursos.length) {
+      const { data: ya } = await sb.from("planificaciones").select("curso_id").eq("docente_id", p.docente_id).eq("asignatura_slug", p.asignatura_slug).eq("unidad_n", String(p.unidad_n)).in("curso_id", otrosCursos);
+      const existen = new Set((ya || []).map(x => x.curso_id)), hechos = [], saltados = [];
+      for (const cid of otrosCursos) {
+        const c = cursosCache.find(x => x.id === cid);
+        if (existen.has(cid)) { saltados.push(nombreCurso(c)); continue; }
+        const { error } = await sb.from("planificaciones").insert({ ...fila, letra: null, curso_id: cid, curso: nombreCurso(c), filas: p.filas.map(f => ({ ...f, abordado: false, abordado_en: null })) });
+        if (error) { saltados.push(nombreCurso(c) + " (error)"); continue; }
+        hechos.push(nombreCurso(c));
+      }
+      extras.clear(); await cargarHermanos();
+      extraMsg = (hechos.length ? " También quedó en: " + hechos.join(", ") + "." : "") + (saltados.length ? " No se creó en " + saltados.join(", ") + " porque ya tenía esta unidad." : "");
+    }
     if (nuevo) dibujar();
-    document.getElementById("msg").textContent = "Guardado ✓ " + new Date().toLocaleTimeString("es-CL", { hour: "2-digit", minute: "2-digit" });
+    document.getElementById("msg").textContent = "Guardado ✓ " + new Date().toLocaleTimeString("es-CL", { hour: "2-digit", minute: "2-digit" }) + extraMsg;
     return true;
   }
 
@@ -806,16 +847,17 @@ async function vEditor(id) {
         if (!ids.length) { mMsg.textContent = "Marca al menos un curso."; return; }
         const { data: ya } = await sb.from("planificaciones").select("curso_id").eq("docente_id", p.docente_id).eq("asignatura_slug", p.asignatura_slug).eq("unidad_n", String(p.unidad_n)).in("curso_id", ids);
         const existen = new Set((ya || []).map(r => r.curso_id)), hechos = [], saltados = [];
+        if (!p.grupo) { p.grupo = crypto.randomUUID(); await sb.from("planificaciones").update({ grupo: p.grupo }).eq("id", p.id); }
         for (const cid of ids) {
           const c = cursosCache.find(x => x.id === cid);
           if (existen.has(cid)) { saltados.push(nombreCurso(c)); continue; }
           const { error } = await sb.from("planificaciones").insert({ docente_id: p.docente_id, asignatura_slug: p.asignatura_slug, nivel_slug: p.nivel_slug, asignatura: p.asignatura,
             letra: null, curso_id: cid, curso: nombreCurso(c), semestre: p.semestre, unidad_n: p.unidad_n, unidad_titulo: p.unidad_titulo, semanas: p.semanas,
-            habilidades: p.habilidades, dua: p.dua, filas: p.filas.map(f => ({ ...f, abordado: false, abordado_en: null })) });
+            habilidades: p.habilidades, dua: p.dua, grupo: p.grupo, filas: p.filas.map(f => ({ ...f, abordado: false, abordado_en: null })) });
           if (error) { mMsg.textContent = "Error en " + nombreCurso(c) + ": " + error.message; return; }
           hechos.push(nombreCurso(c));
         }
-        cerrar();
+        cerrar(); await cargarHermanos(); dibujar();
         document.getElementById("msg").textContent = (hechos.length ? "Copiada a: " + hechos.join(", ") + ". " : "") + (saltados.length ? "No se copió a " + saltados.join(", ") + " porque ya tiene esta unidad." : "");
       };
     };
@@ -847,6 +889,23 @@ async function vEditor(id) {
       leer(); p.nivel_slug = eNiv.value; p.filas = []; p.curso_id = null; p.curso = ""; await cargarPrograma(); sucio = true; dibujar();
     };
     [eLet, eSem].forEach(el => el.onchange = () => { leer(); sucio = true; dibujar(); });
+    document.querySelectorAll("[data-extra]").forEach(c => c.onchange = () => { if (c.checked) extras.add(c.dataset.extra); else extras.delete(c.dataset.extra); marcar(); });
+    const bT = document.getElementById("bTodos");
+    if (bT) bT.onclick = async () => {
+      if (!(await guardar())) return;
+      const enviadas = hermanos.filter(h => h.entregado_en || h.retro_estado);
+      if (!(await confirmar(`Se copiará lo de ${p.curso} (OA, indicadores, actividades, horas, título, habilidades y DUA) a: ${hermanos.map(h => h.curso).join(", ")}. Lo que hayas ajustado solo en esos cursos se reemplazará. Se conservan los OA marcados como abordados de cada curso.${enviadas.length ? ` Ojo: ${enviadas.map(h => h.curso).join(", ")} ya se envió a UTP.` : ""} ¿Continuar?`))) return;
+      const clave = f => f.oa || "P:" + (f.texto || "");
+      const msgEl = document.getElementById("msg"), malos = [];
+      for (const h of hermanos) {
+        const ab = new Map((h.filas || []).filter(f => f.abordado).map(f => [clave(f), f.abordado_en]));
+        const filas = p.filas.map(f => ({ ...f, abordado: ab.has(clave(f)), abordado_en: ab.get(clave(f)) || null }));
+        const { error } = await sb.from("planificaciones").update({ semestre: p.semestre, unidad_titulo: p.unidad_titulo, semanas: p.semanas, habilidades: p.habilidades, dua: p.dua, filas }).eq("id", h.id);
+        if (error) malos.push(h.curso);
+      }
+      await cargarHermanos();
+      msgEl.textContent = malos.length ? "No se pudo actualizar: " + malos.join(", ") : "Guardado en todos los cursos ✓ (" + [p.curso, ...hermanos.map(h => h.curso)].join(", ") + ")";
+    };
     eUN.onchange = () => { const antes = tituloDe(p.unidad_n); leer(); if (!p.unidad_titulo || p.unidad_titulo === antes) p.unidad_titulo = tituloDe(p.unidad_n); sucio = true; dibujar(); };
     [eUT, eSe].forEach(el => el.oninput = marcar);
     const doc = document.getElementById("eDoc"); if (doc) doc.onchange = () => { leer(); sucio = true; dibujar(); };
