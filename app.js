@@ -639,6 +639,7 @@ async function vEditor(id) {
         <div><label for="eSe">Duración (semanas)</label><input id="eSe" type="number" min="0" value="${esc(p.semanas)}" ${ro}></div>
         ${yo.rol === "utp" ? `<div style="grid-column:span 2"><label for="eDoc">Docente responsable</label><select id="eDoc">${docentes.map(d => `<option value="${esc(d.id)}" ${d.id === p.docente_id ? "selected" : ""}>${esc(d.nombre)}</option>`).join("")}</select></div>` : ""}
       </div>
+      <p class="muted noprint" id="semAyuda" style="margin:10px 0 0;font-size:13px"><b>Período / semestre:</b> cada planificación es <b>una unidad</b>, no el año completo. Marca cuándo enseñas esta unidad: <b>Primer Semestre</b> o <b>Segundo Semestre</b> según corresponda (si la unidad cruza ambos, marca el semestre en que comienza). Usa <b>Anual</b> solo si la unidad se trabaja durante todo el año, como puede pasar en un taller. Esta opción no cambia los OA, las horas ni la cobertura.</p>
     </div>
     <div id="paciBox"></div>
     ${retroCard()}
