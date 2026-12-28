@@ -400,13 +400,14 @@ async function vDocentes(v) {
   const pend = data.filter(p => !p.aprobado && p.rol !== "utp").length;
   v.innerHTML = `<div class="card"><h2>Docentes registrados</h2>
    ${pend ? `<div class="aviso">${pend} cuenta(s) esperan aprobación.</div>` : ""}
-   <div class="scroll"><table class="list"><tr><th>Nombre</th><th>Correo</th><th>Asignaturas</th><th>Registro</th><th>Estado</th><th>Rol</th><th>Contraseña</th></tr>
+   <div class="scroll"><table class="list"><tr><th>Nombre</th><th>Correo</th><th>Asignaturas</th><th>Registro</th><th>Estado</th><th>Rol</th><th>Contraseña</th><th></th></tr>
    ${data.map(p => { const ok = p.aprobado || p.rol === "utp";
      return `<tr><td>${esc(p.nombre)}</td><td>${esc(p.correo)}</td><td>${esc(p.asignaturas)}</td><td class="muted">${new Date(p.creado).toLocaleDateString("es-CL")}</td>
      <td>${ok ? `<span class="pill ok">Aprobada</span>${p.id !== yo.id ? ` <button class="mini del" data-apr="${esc(p.id)}" data-v="0">Suspender</button>` : ""}`
               : `<span class="pill">Pendiente</span> <button class="mini pri" data-apr="${esc(p.id)}" data-v="1">Aprobar</button>`}</td>
      <td><select data-rol="${esc(p.id)}" ${p.id === yo.id ? "disabled" : ""} aria-label="Rol"><option value="docente" ${p.rol === "docente" ? "selected" : ""}>Docente</option><option value="diferencial" ${p.rol === "diferencial" ? "selected" : ""}>Educador/a diferencial</option><option value="utp" ${p.rol === "utp" ? "selected" : ""}>UTP</option></select></td>
-     <td>${p.id !== yo.id ? `<button class="mini" data-clave="${esc(p.id)}" data-nom="${esc(p.nombre)}" title="Para quien olvidó su contraseña">Clave temporal</button>` : ""}</td></tr>`; }).join("")}
+     <td>${p.id !== yo.id ? `<button class="mini" data-clave="${esc(p.id)}" data-nom="${esc(p.nombre)}" title="Para quien olvidó su contraseña">Clave temporal</button>` : ""}</td>
+     <td>${p.id !== yo.id ? `<button class="mini del" data-elim="${esc(p.id)}" data-nom="${esc(p.nombre)}" data-correo="${esc(p.correo)}" title="Eliminar la cuenta definitivamente">Eliminar</button>` : ""}</td></tr>`; }).join("")}
    </table></div><p class="muted">Solo las cuentas aprobadas pueden ver y crear planificaciones. Un usuario UTP ve, edita y reasigna todas las planificaciones. Un educador diferencial ve todas, sin crear ni editar, y registra la revisión PIE de las planificaciones PACI.</p></div>
    <div class="card"><h2>Respaldo de la plataforma</h2>
    <p class="muted">Cada día se guarda una copia automática en un lugar privado. Aquí puedes descargar una copia completa en este momento. Contiene datos de docentes y estudiantes: guárdala en un lugar seguro y no la compartas. No incluye contraseñas.</p>
@@ -416,6 +417,18 @@ async function vDocentes(v) {
     const cambios = { rol: s.value }; if (s.value !== "docente") cambios.aprobado = true;
     const { error } = await sb.from("perfiles").update(cambios).eq("id", s.dataset.rol);
     if (error) alertaVista(v, error.message); else render();
+  });
+  document.querySelectorAll("[data-elim]").forEach(b => b.onclick = async () => {
+    const id = b.dataset.elim;
+    const [r1, r2] = await Promise.all([sb.from("planificaciones").select("id", { count: "exact", head: true }).eq("docente_id", id),
+      sb.from("planificaciones_paci").select("id", { count: "exact", head: true }).eq("docente_id", id)]);
+    const n = (r1.count || 0) + (r2.count || 0);
+    if (!(await confirmar(`¿Eliminar definitivamente la cuenta de ${b.dataset.nom} (${b.dataset.correo})? ${n ? `También se borrarán sus ${n} planificación(es). ` : "No tiene planificaciones. "}No se puede deshacer desde la plataforma. Si solo quieres quitarle el acceso por un tiempo, usa «Suspender».`))) return;
+    b.disabled = true;
+    const { data, error } = await sb.functions.invoke("eliminar-usuario", { body: { id } });
+    if (error || !data?.ok) { b.disabled = false; let m = error?.message || "Error desconocido"; try { m = (await error.context.json()).error || m; } catch (_) {} alertaVista(v, "No se pudo eliminar la cuenta: " + m); return; }
+    await render();
+    alertaVista(document.getElementById("vista") || $app, `Cuenta de ${b.dataset.nom} eliminada${data.planificaciones + data.paci ? `, junto con ${data.planificaciones + data.paci} planificación(es)` : ""}.`);
   });
   document.querySelectorAll("[data-clave]").forEach(b => b.onclick = async () => {
     if (!(await confirmar(`¿Crear una clave temporal para ${b.dataset.nom}? Su contraseña actual dejará de funcionar y deberá crear una nueva al ingresar.`))) return;
