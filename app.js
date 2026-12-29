@@ -72,7 +72,7 @@ function cabecera() {
   document.getElementById("quien").textContent = yo ? `${yo.nombre} · ${ROLES[yo.rol] || "Docente"}` : "";
   document.getElementById("btnSalir").classList.toggle("hidden", !yo);
 }
-document.getElementById("btnSalir").onclick = async () => { await sb.auth.signOut(); yo = null; misNivel = undefined; cursoAbierto = null; docenteTodas = ""; fechasCal = null; render(); };
+document.getElementById("btnSalir").onclick = async () => { await sb.auth.signOut(); yo = null; misNivel = undefined; cursoAbierto = null; docenteTodas = ""; buscaCurso = ""; fechasCal = null; render(); };
 
 // ---------- datos ----------
 let debeCambiarClave = false;   // la cuenta ingresó con una clave temporal entregada por UTP
@@ -358,20 +358,22 @@ async function vMis(v) {
   enlazarAbrir();
 }
 // carpeta abierta en "Todas las planificaciones" (null = portada con una carpeta por curso) y docente elegido
-let cursoAbierto = null, docenteTodas = "";
+let cursoAbierto = null, docenteTodas = "", buscaCurso = "";
+const sinTildes = t => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 async function vTodas(v) {
   const [ps] = await Promise.all([listarPlanes(), cargarPlazos(), cargarCursos()]);
   const utp = yo.rol === "utp", clave = p => p.curso_id || p.curso;
   const plural = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
   const docentes = [...new Map(ps.map(p => [p.docente_id, p.perfiles?.nombre || ""])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
   if (!docentes.some(d => d[0] === docenteTodas)) docenteTodas = "";
-  const lista = ps.filter(p => !docenteTodas || p.docente_id === docenteTodas);
+  // dentro de un curso se ven todas: ahí filtra el buscador
+  const lista = ps.filter(p => cursoAbierto || !docenteTodas || p.docente_id === docenteTodas);
   const carpetas = new Map();
   lista.forEach(p => { const k = clave(p); if (!carpetas.has(k)) { const c = cursosCache.find(c => c.id === p.curso_id); carpetas.set(k, { k, nombre: c ? nombreCurso(c) : p.curso || "Sin curso", nivel: nivelDePlan(p), orden: c?.orden ?? 99, planes: [] }); } carpetas.get(k).planes.push(p); });
   const pos = k => (ORDEN.indexOf(k) + 1) || 99;
   const todas = [...carpetas.values()].sort((a, b) => pos(a.nivel) - pos(b.nivel) || a.orden - b.orden || a.nombre.localeCompare(b.nombre));
   const abierta = carpetas.get(cursoAbierto);
-  if (!abierta) cursoAbierto = null;
+  if (cursoAbierto && !abierta) { cursoAbierto = null; return vTodas(v); }
   const porRevisar = l => l.filter(p => estadoUnidad(p, parseInt(p.unidad_n)).k === "enviada").length;
   const aviso = l => utp && porRevisar(l) ? `<span class="pill info">${porRevisar(l)} por revisar</span>` : "";
   const filtro = `<div style="max-width:340px;margin-top:12px"><label for="fD">Ver planificaciones de</label><select id="fD"><option value="">Todos los docentes</option>${docentes.map(([id, n]) => `<option value="${esc(id)}" ${id === docenteTodas ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></div>`;
@@ -381,7 +383,7 @@ async function vTodas(v) {
   if (abierta) {
     const grupos = new Map();
     abierta.planes.forEach(p => { const k = p.asignatura_slug + "|" + p.docente_id; if (!grupos.has(k)) grupos.set(k, []); grupos.get(k).push(p); });
-    cuerpo = [...grupos.values()].sort((a, b) => a[0].asignatura.localeCompare(b[0].asignatura) || (a[0].perfiles?.nombre || "").localeCompare(b[0].perfiles?.nombre || "")).map(l => `<div class="card"><h3 style="margin:0 0 10px">${esc(l[0].asignatura)} <span class="doc">· ${esc(l[0].perfiles?.nombre)}</span></h3><div class="unis">${
+    cuerpo = [...grupos.values()].sort((a, b) => a[0].asignatura.localeCompare(b[0].asignatura) || (a[0].perfiles?.nombre || "").localeCompare(b[0].perfiles?.nombre || "")).map(l => `<div class="card" data-busca="${esc(sinTildes(l[0].asignatura + " " + l[0].perfiles?.nombre))}"><h3 style="margin:0 0 10px">${esc(l[0].asignatura)} <span class="doc">· ${esc(l[0].perfiles?.nombre)}</span></h3><div class="unis">${
       l.sort((a, b) => (parseInt(a.unidad_n) || 0) - (parseInt(b.unidad_n) || 0)).map(p => { const e = estadoUnidad(p, parseInt(p.unidad_n)), tot = p.filas.length, ok = p.filas.filter(f => f.abordado).length;
         return `<div class="uni"><div class="un">Unidad ${esc(p.unidad_n || "?")} <span class="pill ${e.cls}">${e.txt}</span></div><div class="ut">${esc(p.unidad_titulo)}</div>
         <div class="muted">${esc(p.semestre)} · ${sumaHoras(p.filas)} h · ${ok}/${tot} ${esTaller(p.asignatura_slug) ? "objetivos" : "OA"} abordados</div>
@@ -392,12 +394,61 @@ async function vTodas(v) {
       `<button class="nivel" data-curso="${esc(c.k)}"><span class="nn">${esc(c.nombre)}</span><span class="nc">${plural(c.planes.length, "planificación", "planificaciones")}</span>${aviso(c.planes)}</button>`).join("")}</div>`).join("") || `<p class="muted">Aún no hay planificaciones.</p>`;
   }
   v.innerHTML = abierta
-    ? `<div class="card"><button id="bCarpetas">← Ver todos los cursos</button><h2 style="margin:12px 0 4px">${esc(abierta.nombre)}</h2><div class="row"><span>${plural(abierta.planes.length, "planificación", "planificaciones")}</span>${aviso(abierta.planes)}</div>${filtro}</div>${cuerpo}`
+    ? `<div class="card"><button id="bCarpetas">← Ver todos los cursos</button><h2 style="margin:12px 0 4px">${esc(abierta.nombre)}</h2><div class="row"><span>${plural(abierta.planes.length, "planificación", "planificaciones")}</span>${aviso(abierta.planes)}</div>
+      <div class="row" style="margin-top:12px;align-items:flex-end;gap:12px"><div style="flex:1 1 240px;max-width:380px"><label for="bBus">Buscar por asignatura o docente</label><input id="bBus" type="search" autocomplete="off" placeholder="Ej.: matemática" value="${esc(buscaCurso)}"></div>
+      <button class="pri" id="bLote"></button></div></div>${cuerpo}<div class="card hidden" id="sinRes"><p class="muted" style="margin:0">No hay planificaciones con esa búsqueda.</p></div>`
     : `<div class="card"><h2>${utp ? "Planificaciones del establecimiento" : "Planificaciones del liceo (solo lectura)"}</h2><p class="muted" style="margin:0">Elige un curso para ver sus planificaciones, ordenadas por asignatura.</p>${filtro}${cuerpo}</div>`;
-  document.querySelectorAll("[data-curso]").forEach(b => b.onclick = async () => { cursoAbierto = b.dataset.curso; await render(); window.scrollTo(0, 0); });
+  document.querySelectorAll("[data-curso]").forEach(b => b.onclick = async () => { cursoAbierto = b.dataset.curso; buscaCurso = docentes.find(d => d[0] === docenteTodas)?.[1] || ""; await render(); window.scrollTo(0, 0); });
   if (abierta) document.getElementById("bCarpetas").onclick = () => { cursoAbierto = null; render(); };
-  document.getElementById("fD").onchange = e => { docenteTodas = e.target.value; render(); };
+  const fD = document.getElementById("fD");
+  if (fD) fD.onchange = () => { docenteTodas = fD.value; render(); };
   enlazarAbrir();
+  if (!abierta) return;
+  const bBus = document.getElementById("bBus"), bLote = document.getElementById("bLote");
+  let ids = [];
+  const buscar = () => {
+    buscaCurso = bBus.value; document.getElementById("lote")?.remove();
+    // primero la frase tal cual ("ana soto"); si nadie calza, que estén todas las palabras ("matemática soto")
+    const frase = sinTildes(buscaCurso).trim().replace(/\s+/g, " "), grupos = [...v.querySelectorAll("[data-busca]")];
+    const exacta = grupos.some(c => c.dataset.busca.includes(frase));
+    grupos.forEach(c => c.classList.toggle("hidden", !(exacta ? c.dataset.busca.includes(frase) : frase.split(" ").every(x => c.dataset.busca.includes(x)))));
+    ids = [...v.querySelectorAll("[data-busca]:not(.hidden) [data-abrir]")].map(b => b.dataset.abrir);
+    bLote.textContent = ids.length === abierta.planes.length ? `Imprimir todo el curso (${ids.length})` : `Imprimir lo que se ve (${ids.length})`;
+    bLote.disabled = !ids.length; document.getElementById("sinRes").classList.toggle("hidden", !!ids.length);
+  };
+  bBus.oninput = buscar; buscar();
+  bLote.onclick = () => imprimirLote(v, abierta.nombre, ids.map(id => abierta.planes.find(p => p.id === id)));
+}
+// imprime varias planificaciones de una vez, cada una desde una hoja nueva
+function imprimirLote(v, curso, planes) {
+  const borradores = planes.filter(p => !p.entregado_en).length;
+  $modal.innerHTML = `<div class="card"><h2>Imprimir ${esc(curso)}</h2><p id="mCta"></p>
+    ${borradores ? `<label class="check" style="font-size:15px;margin:10px 0"><input type="checkbox" id="mBor"> Incluir también ${borradores === 1 ? "1 borrador que aún no se envía" : borradores + " borradores que aún no se envían"} a UTP</label>` : ""}
+    <p class="muted">Para guardarlas en un solo archivo, elige «Guardar como PDF» en la ventana de impresión.</p>
+    <div class="row"><button class="pri" id="mImp">Imprimir</button><button id="mNo">Cancelar</button></div><p id="mMsg" class="muted" role="status"></p></div>`;
+  $modal.classList.remove("hidden");
+  const g = id => document.getElementById(id), cerrar = () => { $modal.classList.add("hidden"); $modal.innerHTML = ""; };
+  const elegidas = () => planes.filter(p => p.entregado_en || g("mBor")?.checked);
+  const contar = () => { const n = elegidas().length; g("mCta").textContent = n ? `${n === 1 ? "Se imprimirá 1 planificación" : `Se imprimirán ${n} planificaciones`}. Cada una comienza en una hoja nueva.` : "Aquí solo hay borradores."; g("mImp").disabled = !n; };
+  if (g("mBor")) g("mBor").onchange = contar;
+  contar(); g("mNo").onclick = cerrar; g("mImp").focus();
+  g("mImp").onclick = async () => {
+    const orden = elegidas().map(p => p.id), msg = g("mMsg"); let cancelado = false;
+    g("mImp").disabled = true; if (g("mBor")) g("mBor").disabled = true;
+    g("mNo").onclick = () => { cancelado = true; cerrar(); };
+    try {
+      msg.textContent = "Preparando las hojas…";
+      const { data, error } = await sb.from("planificaciones").select("*,perfiles!planificaciones_docente_id_fkey(nombre)").in("id", orden);
+      if (error) throw error;
+      await ponerNombres(data);
+      const hojas = [];
+      for (const id of orden) { const p = data.find(x => x.id === id); if (p) hojas.push(await vEditor({ hoja: p })); if (cancelado) return; }
+      if (hojas.length < orden.length) throw new Error("falta una planificación; recarga la página e intenta otra vez");
+      g("lote")?.remove();
+      v.insertAdjacentHTML("beforeend", `<div id="lote" class="print-only">${hojas.map(h => `<div class="card hoja-wrap"><div class="hoja">${h}</div></div>`).join("")}</div>`);
+      cerrar(); setTimeout(() => window.print(), 80);
+    } catch (e) { if (cancelado) return; msg.textContent = "No se pudo preparar la impresión: " + (e.message || e); contar(); if (g("mBor")) g("mBor").disabled = false; }
+  };
 }
 async function vCobertura(v) {
   const [ps, idx] = await Promise.all([listarPlanes(), cargarIndice()]);
@@ -744,26 +795,29 @@ function activarRico(alCambiar) {
   });
 }
 
+// con { hoja: planificación } no abre el editor: devuelve la hoja lista para imprimir (impresión de todo un curso)
 async function vEditor(id) {
-  $app.innerHTML = `<p class="muted">Cargando planificación…</p>`;
+  const soloHoja = id?.hoja;
+  if (!soloHoja) $app.innerHTML = `<p class="muted">Cargando planificación…</p>`;
   const [idx] = await Promise.all([cargarIndice(), cargarCursos(), cargarPlazos(), cargarCalendario()]);
   let p;
   if (id && typeof id === "string") {
     const { data, error } = await sb.from("planificaciones").select("*,perfiles!planificaciones_docente_id_fkey(nombre)").eq("id", id).single();
     if (error) throw error;
     p = data; await ponerNombres([p]);
-  } else {
+  } else if (soloHoja) p = soloHoja;
+  else {
     p = { id: null, docente_id: yo.id, perfiles: { nombre: yo.nombre }, asignatura_slug: "", nivel_slug: "", asignatura: "", letra: "A", curso: "", semestre: "Primer Semestre",
           unidad_n: "1", unidad_titulo: "", semanas: "", inicio: null, habilidades: HAB_DEF, dua: DUA_DEF, filas: [], curso_id: null, ...(id?.nuevo || {}) };
   }
-  const puedeEditar = !esDif() && (yo.rol === "utp" || p.docente_id === yo.id);
+  const puedeEditar = !soloHoja && !esDif() && (yo.rol === "utp" || p.docente_id === yo.id);
   const ro = puedeEditar ? "" : "disabled";
   let docentes = [];
-  if (yo.rol === "utp") { const { data } = await sb.from("perfiles").select("id,nombre").order("nombre"); docentes = data || []; }
+  if (yo.rol === "utp" && !soloHoja) { const { data } = await sb.from("perfiles").select("id,nombre").order("nombre"); docentes = data || []; }
   const asignaturas = [...new Map(idx.filter(i => !SOLO_NIVELACION[i.nivel_slug]).map(i => [i.asignatura_slug, i.asignatura])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
   const nivelesTodos = a => idx.filter(i => i.asignatura_slug === a).map(i => i.nivel_slug).sort((x, y) => ORDEN.indexOf(x) - ORDEN.indexOf(y));
   const talleres = new Map();
-  { const { data } = await sb.from("planificaciones").select("asignatura_slug,asignatura").like("asignatura_slug", "taller-%"); (data || []).forEach(t => talleres.set(t.asignatura_slug, t.asignatura)); }
+  if (!soloHoja) { const { data } = await sb.from("planificaciones").select("asignatura_slug,asignatura").like("asignatura_slug", "taller-%"); (data || []).forEach(t => talleres.set(t.asignatura_slug, t.asignatura)); }
   if (esTaller(p.asignatura_slug)) talleres.set(p.asignatura_slug, p.asignatura);
   const nivelesDe = a => esTaller(a) ? NIVELES.map(n => n[0]) : [...new Set([...nivelesTodos(a).filter(k => !SOLO_NIVELACION[k]), ...Object.keys(PRESTADOS[a] || {})])].sort((x, y) => ORDEN.indexOf(x) - ORDEN.indexOf(y));
   let oas = p.asignatura_slug && p.nivel_slug ? await curriculo(p.asignatura_slug, p.nivel_slug) : [];
@@ -781,6 +835,7 @@ async function vEditor(id) {
   const asigNombre = a => idx.find(i => i.asignatura_slug === a)?.asignatura || a;
   const rotulo = x => x.asignatura_slug !== p.asignatura_slug ? `${asigNombre(x.asignatura_slug)} ${nivelNombre(x.nivel_slug)}${x.eje ? " · eje " + x.eje : ""}` : nivelNombre(x.nivel_slug);
   if (p.asignatura_slug && p.nivel_slug) await cargarPrevios();
+  if (soloHoja) return hoja(new Set());
   if (!id?.length && !p.unidad_titulo) p.unidad_titulo = tituloDe(p.unidad_n);
   const cargarPrograma = async () => {
     oas = p.asignatura_slug && p.nivel_slug ? await curriculo(p.asignatura_slug, p.nivel_slug) : [];
