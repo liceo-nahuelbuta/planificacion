@@ -72,7 +72,7 @@ function cabecera() {
   document.getElementById("quien").textContent = yo ? `${yo.nombre} · ${ROLES[yo.rol] || "Docente"}` : "";
   document.getElementById("btnSalir").classList.toggle("hidden", !yo);
 }
-document.getElementById("btnSalir").onclick = async () => { await sb.auth.signOut(); yo = null; render(); };
+document.getElementById("btnSalir").onclick = async () => { await sb.auth.signOut(); yo = null; misNivel = null; render(); };
 
 // ---------- datos ----------
 let debeCambiarClave = false;   // la cuenta ingresó con una clave temporal entregada por UTP
@@ -289,8 +289,17 @@ function tablaPlanes(lista, conDocente) {
 }
 const enlazarAbrir = () => document.querySelectorAll("[data-abrir]").forEach(b => b.onclick = () => render("editar", b.dataset.abrir));
 
+// nivel real de una planificación: el de su curso (hay programas comunes a 3° y 4° medio)
+const nivelDePlan = p => (cursosCache || []).find(c => c.id === p.curso_id)?.nivel_slug || p.nivel_slug;
+let misNivel = null;   // nivel abierto en "Mis planificaciones"; null = portada con un botón por nivel
 async function vMis(v) {
-  const [mis, paci] = await Promise.all([listarPlanes({ docente: yo.id }), planesPaci({ docente_id: yo.id }), cargarPlazos()]);
+  const [mis, paci] = await Promise.all([listarPlanes({ docente: yo.id }), planesPaci({ docente_id: yo.id }), cargarPlazos(), cargarCursos()]);
+  const pos = k => (ORDEN.indexOf(k) + 1) || 99;
+  const niveles = [...new Set([...mis, ...paci].map(nivelDePlan))].sort((a, b) => pos(a) - pos(b));
+  if (!niveles.includes(misNivel)) misNivel = null;
+  const actual = niveles.length === 1 ? niveles[0] : misNivel;
+  await Promise.all([...new Map(mis.map(p => [p.asignatura_slug + "|" + p.nivel_slug, p])).values()].map(p => unidadesDe(p.asignatura_slug, p.nivel_slug)));
+  const resumen = Object.fromEntries(niveles.map(k => [k, { cursos: new Set(), unidades: 0, atrasada: 0, observada: 0 }]));
   const grupos = new Map();
   mis.forEach(p => { const k = p.asignatura_slug + "|" + p.nivel_slug + "|" + (p.curso_id || p.curso); if (!grupos.has(k)) grupos.set(k, []); grupos.get(k).push(p); });
   const tarjetas = [];
@@ -299,6 +308,10 @@ async function vMis(v) {
     const unis = await unidadesDe(p0.asignatura_slug, p0.nivel_slug);
     const nums = [...new Set([...unis.map(u => u.numero), ...l.map(p => parseInt(p.unidad_n)).filter(Number.isInteger)])].sort((a, b) => a - b);
     const sinNum = l.filter(p => !Number.isInteger(parseInt(p.unidad_n)));
+    const res = resumen[nivelDePlan(p0)];
+    res.cursos.add(p0.curso); res.unidades += l.length;
+    nums.forEach(n => { const ps = l.filter(p => parseInt(p.unidad_n) === n); (ps.length ? ps : [null]).forEach(p => { const k = estadoUnidad(p, n).k; if (k in res) res[k]++; }); });
+    if (nivelDePlan(p0) !== actual) continue;
     const casillas = nums.map(n => {
       const t = n === 0 ? "Nivelación" : unis.find(u => u.numero === n)?.titulo || "";
       const ps = l.filter(p => parseInt(p.unidad_n) === n);
@@ -314,10 +327,23 @@ async function vMis(v) {
     const b0 = nums.includes(0) || esTaller(p0.asignatura_slug) ? "" : `<button class="mini" data-crear='${esc(JSON.stringify({ asignatura_slug: p0.asignatura_slug, asignatura: p0.asignatura, nivel_slug: p0.nivel_slug, curso_id: p0.curso_id, curso: p0.curso, unidad_n: "0", unidad_titulo: "Nivelación" }))}'>+ Unidad 0 (nivelación)</button>`;
     tarjetas.push(`<div class="card"><div class="row" style="margin-bottom:8px"><h3 style="margin:0;flex:1">${esc(p0.asignatura)} · ${esc(p0.curso)}</h3>${b0}</div><div class="unis">${casillas}</div></div>`);
   }
-  v.innerHTML = `<div class="card"><div class="row"><h2 style="margin:0;flex:1">Mis planificaciones</h2><button class="pri" id="bNueva">+ Nueva asignatura o curso</button></div>
-    <p class="muted" style="margin:6px 0 0">Cada asignatura y curso se separa por unidades. Presiona «+ Planificar» en la unidad que quieras preparar.</p></div>
-  ${tarjetas.join("") || `<div class="card"><p class="muted">Aún no tienes planificaciones. Presiona «+ Nueva asignatura o curso» para comenzar con la Unidad 1.</p></div>`}
-  ${paci.length ? `<div class="card"><h2>Mis planificaciones PACI</h2>${tablaPaci(paci)}</div>` : ""}`;
+  const plural = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
+  const portada = !actual && niveles.length > 0;
+  const botones = portada ? `<div class="niveles">${niveles.map(k => { const x = resumen[k], np = paci.filter(p => nivelDePlan(p) === k).length;
+    return `<button class="nivel" data-nivel="${esc(k)}"><span class="nn">${esc(nivelNombre(k))}</span>
+      ${x.cursos.size ? `<span class="nc">${[...x.cursos].map(c => esc(c.replace(nivelNombre(k), "").trim())).filter(Boolean).join(" · ")}</span>
+      <span class="muted">${plural(x.unidades, "unidad planificada", "unidades planificadas")}</span>` : ""}
+      ${np ? `<span class="muted">${np} PACI</span>` : ""}
+      ${x.observada ? `<span class="pill warn">${x.observada} con observaciones</span>` : ""}${x.atrasada ? `<span class="pill warn">${plural(x.atrasada, "atrasada", "atrasadas")}</span>` : ""}</button>`; }).join("")}</div>` : "";
+  const paciNivel = paci.filter(p => nivelDePlan(p) === actual);
+  v.innerHTML = `<div class="card">${actual && niveles.length > 1 ? `<button id="bNiveles" style="margin-bottom:10px">← Ver todos mis niveles</button>` : ""}
+    <div class="row"><h2 style="margin:0;flex:1 1 220px">Mis planificaciones${actual ? " · " + esc(nivelNombre(actual)) : ""}</h2><button class="pri" id="bNueva">+ Nueva asignatura o curso</button></div>
+    <p class="muted" style="margin:6px 0 0">${portada ? "Elige un nivel para ver sus planificaciones." : "Cada asignatura y curso se separa por unidades. Presiona «+ Planificar» en la unidad que quieras preparar."}</p>${botones}</div>
+  ${portada ? "" : tarjetas.join("") || (niveles.length ? "" : `<div class="card"><p class="muted">Aún no tienes planificaciones. Presiona «+ Nueva asignatura o curso» para comenzar con la Unidad 1.</p></div>`)}
+  ${paciNivel.length ? `<div class="card"><h2>Mis planificaciones PACI</h2>${tablaPaci(paciNivel)}</div>` : ""}`;
+  document.querySelectorAll("[data-nivel]").forEach(b => b.onclick = async () => { misNivel = b.dataset.nivel; await render(); window.scrollTo(0, 0); });
+  const bN = document.getElementById("bNiveles");
+  if (bN) bN.onclick = () => { misNivel = null; render(); };
   enlazarPaci();
   document.getElementById("bNueva").onclick = () => render("editar", null);
   document.querySelectorAll("[data-crear]").forEach(b => b.onclick = () => render("editar", { nuevo: JSON.parse(b.dataset.crear) }));
@@ -796,7 +822,7 @@ async function vEditor(id) {
     const r = p.id ? await sb.from("planificaciones").update(fila).eq("id", p.id).select("id").single()
                    : await sb.from("planificaciones").insert(fila).select("id").single();
     if (r.error) { msg.textContent = "Error al guardar: " + r.error.message; return false; }
-    const nuevo = !p.id; p.id = r.data.id; sucio = false;
+    const nuevo = !p.id; p.id = r.data.id; sucio = false; if (p.docente_id === yo.id) misNivel = nivelDePlan(p);
     let extraMsg = "";
     if (nuevo && otrosCursos.length) {
       const { data: ya } = await sb.from("planificaciones").select("curso_id").eq("docente_id", p.docente_id).eq("asignatura_slug", p.asignatura_slug).eq("unidad_n", String(p.unidad_n)).in("curso_id", otrosCursos);
