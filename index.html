@@ -41,6 +41,12 @@ button.pri:hover{background:var(--verde2)}
 button:disabled{opacity:.5;cursor:default}
 button.mini{padding:2px 8px;font-size:12px}
 button.del{border-color:var(--rojo);color:var(--rojo)}
+.clave{display:flex;gap:6px;margin-bottom:4px}
+.clave input{flex:1;min-height:44px}
+.clave input::-ms-reveal{display:none}
+.ojo{display:flex;align-items:center;justify-content:center;gap:6px;flex:none;width:108px;min-height:44px;padding:0 8px;font-weight:600;background:var(--verde-claro)}
+.ojo.viendo{background:var(--verde);color:#fff}
+.ojo:not(.viendo) .raya{display:none}
 .grid{display:grid;gap:12px}
 .g2{grid-template-columns:repeat(auto-fit,minmax(280px,1fr))}
 .g4{grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
