@@ -220,6 +220,22 @@ async function render(vista, arg) {
 }
 
 // ---------- ingreso / registro ----------
+// campo de contraseña con botón para verla; siempre parte oculta
+const ICO_OJO = `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 12S5.5 5 12 5s10.5 7 10.5 7-4 7-10.5 7S1.5 12 1.5 12z"/><circle cx="12" cy="12" r="3.2"/><path class="raya" d="M4 3l16 18"/></svg>`;
+const campoClave = (id, attrs) => `<div class="clave"><input id="${id}" type="password" ${attrs} required autocapitalize="none" autocorrect="off" spellcheck="false"><button type="button" class="ojo" data-ojo="${id}" aria-label="Ver contraseña">${ICO_OJO}<span>Ver</span></button></div>`;
+function mostrarClave(b, ver) {
+  const i = document.getElementById(b.dataset.ojo), a = i.selectionStart, z = i.selectionEnd;
+  i.type = ver ? "text" : "password";
+  if (document.activeElement === i) i.setSelectionRange(a, z);
+  b.classList.toggle("viendo", ver);
+  b.setAttribute("aria-label", ver ? "Ocultar contraseña" : "Ver contraseña");
+  b.querySelector("span").textContent = ver ? "Ocultar" : "Ver";
+}
+// el campo no pierde el foco: en el celular el teclado sigue abierto
+document.addEventListener("mousedown", e => { if (e.target.closest?.(".ojo")) e.preventDefault(); });
+document.addEventListener("click", e => { const b = e.target.closest?.(".ojo"); if (b) mostrarClave(b, !b.classList.contains("viendo")); });
+// al enviar vuelve a ocultarse, para que el navegador no la guarde como texto común
+document.addEventListener("submit", e => e.target.querySelectorAll(".ojo.viendo").forEach(b => mostrarClave(b, false)), true);
 function vLogin() {
   $app.innerHTML = `
   <div class="centro">
@@ -227,14 +243,14 @@ function vLogin() {
   <div class="grid g2">
    <form class="card" id="fIn"><h2>Ingresar</h2>
     <div class="grid"><div><label for="lc">Correo</label><input id="lc" type="email" autocomplete="username" required></div>
-    <div><label for="lk">Contraseña</label><input id="lk" type="password" autocomplete="current-password" required></div>
+    <div><label for="lk">Contraseña</label>${campoClave("lk", 'autocomplete="current-password"')}</div>
     <div class="row"><button class="pri">Ingresar</button><button type="button" id="bOlvido">Olvidé mi contraseña</button></div>
     <div id="lerr" class="error"></div></div></form>
    <form class="card" id="fReg"><h2>Registro de docente</h2>
     <div class="grid"><div><label for="rn">Nombre completo</label><input id="rn" required></div>
     <div><label for="rc">Correo</label><input id="rc" type="email" autocomplete="email" required></div>
     <div><label for="ra">Asignatura(s) que imparte</label><input id="ra" placeholder="Ej: Matemática"></div>
-    <div><label for="rk">Contraseña (mínimo 6 caracteres)</label><input id="rk" type="password" autocomplete="new-password" minlength="6" required></div>
+    <div><label for="rk">Contraseña (mínimo 6 caracteres)</label>${campoClave("rk", 'autocomplete="new-password" minlength="6"')}</div>
     <div><button class="pri">Crear cuenta</button></div>
     <div id="rerr" class="error"></div></div></form>
   </div></div>`;
@@ -263,8 +279,8 @@ function vLogin() {
 async function vNuevaClave(temporal) {
   $app.innerHTML = `<form class="card centro" id="fNc" style="max-width:440px"><h2>Nueva contraseña</h2>
     ${temporal ? `<p class="muted">Ingresaste con una clave temporal. Crea tu propia contraseña para continuar.</p>` : ""}
-    <label for="nc">Contraseña nueva (mínimo 6 caracteres)</label><input id="nc" type="password" minlength="6" required autocomplete="new-password">
-    <label for="nc2">Repite la contraseña</label><input id="nc2" type="password" minlength="6" required autocomplete="new-password">
+    <label for="nc">Contraseña nueva (mínimo 6 caracteres)</label>${campoClave("nc", 'autocomplete="new-password" minlength="6"')}
+    <label for="nc2">Repite la contraseña</label>${campoClave("nc2", 'autocomplete="new-password" minlength="6"')}
     <p><button class="pri">Guardar</button></p><div id="ncerr" class="error"></div></form>`;
   document.getElementById("fNc").onsubmit = async e => {
     e.preventDefault();
