@@ -72,7 +72,7 @@ function cabecera() {
   document.getElementById("quien").textContent = yo ? `${yo.nombre} · ${ROLES[yo.rol] || "Docente"}` : "";
   document.getElementById("btnSalir").classList.toggle("hidden", !yo);
 }
-document.getElementById("btnSalir").onclick = async () => { await sb.auth.signOut(); yo = null; misNivel = null; render(); };
+document.getElementById("btnSalir").onclick = async () => { await sb.auth.signOut(); yo = null; misNivel = undefined; render(); };
 
 // ---------- datos ----------
 let debeCambiarClave = false;   // la cuenta ingresó con una clave temporal entregada por UTP
@@ -291,11 +291,17 @@ const enlazarAbrir = () => document.querySelectorAll("[data-abrir]").forEach(b =
 
 // nivel real de una planificación: el de su curso (hay programas comunes a 3° y 4° medio)
 const nivelDePlan = p => (cursosCache || []).find(c => c.id === p.curso_id)?.nivel_slug || p.nivel_slug;
-let misNivel = null;   // nivel abierto en "Mis planificaciones"; null = portada con un botón por nivel
+// nivel abierto en "Mis planificaciones": null = portada con un botón por nivel; undefined = recién ingresó, se usa el último que abrió
+let misNivel;
+// se recuerda por cuenta en este navegador (los computadores del liceo se comparten)
+const claveNivel = () => "ultimoNivel:" + yo.id;
+function leerNivel() { try { return localStorage.getItem(claveNivel()); } catch { return null; } }
+function abrirNivel(k) { misNivel = k; try { localStorage.setItem(claveNivel(), k); } catch { /* sin almacenamiento: no se recuerda */ } }
 async function vMis(v) {
   const [mis, paci] = await Promise.all([listarPlanes({ docente: yo.id }), planesPaci({ docente_id: yo.id }), cargarPlazos(), cargarCursos()]);
   const pos = k => (ORDEN.indexOf(k) + 1) || 99;
   const niveles = [...new Set([...mis, ...paci].map(nivelDePlan))].sort((a, b) => pos(a) - pos(b));
+  if (misNivel === undefined) misNivel = leerNivel();
   if (!niveles.includes(misNivel)) misNivel = null;
   const actual = niveles.length === 1 ? niveles[0] : misNivel;
   await Promise.all([...new Map(mis.map(p => [p.asignatura_slug + "|" + p.nivel_slug, p])).values()].map(p => unidadesDe(p.asignatura_slug, p.nivel_slug)));
@@ -328,20 +334,25 @@ async function vMis(v) {
     tarjetas.push(`<div class="card"><div class="row" style="margin-bottom:8px"><h3 style="margin:0;flex:1">${esc(p0.asignatura)} · ${esc(p0.curso)}</h3>${b0}</div><div class="unis">${casillas}</div></div>`);
   }
   const plural = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
+  // al entrar directo al último nivel no deben pasar inadvertidos los avisos de los demás
+  const otros = k => niveles.filter(n => n !== actual).reduce((s, n) => s + resumen[n][k], 0);
+  const avisos = [otros("observada") && `${otros("observada")} con observaciones`, otros("atrasada") && plural(otros("atrasada"), "atrasada", "atrasadas")].filter(Boolean).join(" · ");
   const portada = !actual && niveles.length > 0;
+  const nombresCursos = k => [...resumen[k].cursos].map(c => esc(c.replace(nivelNombre(k), "").trim())).filter(Boolean).join(" · ");
   const botones = portada ? `<div class="niveles">${niveles.map(k => { const x = resumen[k], np = paci.filter(p => nivelDePlan(p) === k).length;
     return `<button class="nivel" data-nivel="${esc(k)}"><span class="nn">${esc(nivelNombre(k))}</span>
-      ${x.cursos.size ? `<span class="nc">${[...x.cursos].map(c => esc(c.replace(nivelNombre(k), "").trim())).filter(Boolean).join(" · ")}</span>
+      ${x.cursos.size ? `<span class="nc">${nombresCursos(k)}</span>
       <span class="muted">${plural(x.unidades, "unidad planificada", "unidades planificadas")}</span>` : ""}
       ${np ? `<span class="muted">${np} PACI</span>` : ""}
       ${x.observada ? `<span class="pill warn">${x.observada} con observaciones</span>` : ""}${x.atrasada ? `<span class="pill warn">${plural(x.atrasada, "atrasada", "atrasadas")}</span>` : ""}</button>`; }).join("")}</div>` : "";
   const paciNivel = paci.filter(p => nivelDePlan(p) === actual);
-  v.innerHTML = `<div class="card">${actual && niveles.length > 1 ? `<button id="bNiveles" style="margin-bottom:10px">← Ver todos mis niveles</button>` : ""}
+  v.innerHTML = `<div class="card">${actual && niveles.length > 1 ? `<div class="row" style="margin-bottom:10px"><button id="bNiveles">← Ver todos mis niveles (${niveles.length})</button>${avisos ? `<span class="pill warn">En otros niveles: ${avisos}</span>` : ""}</div>` : ""}
     <div class="row"><h2 style="margin:0;flex:1 1 220px">Mis planificaciones${actual ? " · " + esc(nivelNombre(actual)) : ""}</h2><button class="pri" id="bNueva">+ Nueva asignatura o curso</button></div>
+    ${actual && nombresCursos(actual) ? `<p style="margin:6px 0 0"><b>Tus cursos:</b> ${nombresCursos(actual)}</p>` : ""}
     <p class="muted" style="margin:6px 0 0">${portada ? "Elige un nivel para ver sus planificaciones." : "Cada asignatura y curso se separa por unidades. Presiona «+ Planificar» en la unidad que quieras preparar."}</p>${botones}</div>
   ${portada ? "" : tarjetas.join("") || (niveles.length ? "" : `<div class="card"><p class="muted">Aún no tienes planificaciones. Presiona «+ Nueva asignatura o curso» para comenzar con la Unidad 1.</p></div>`)}
   ${paciNivel.length ? `<div class="card"><h2>Mis planificaciones PACI</h2>${tablaPaci(paciNivel)}</div>` : ""}`;
-  document.querySelectorAll("[data-nivel]").forEach(b => b.onclick = async () => { misNivel = b.dataset.nivel; await render(); window.scrollTo(0, 0); });
+  document.querySelectorAll("[data-nivel]").forEach(b => b.onclick = async () => { abrirNivel(b.dataset.nivel); await render(); window.scrollTo(0, 0); });
   const bN = document.getElementById("bNiveles");
   if (bN) bN.onclick = () => { misNivel = null; render(); };
   enlazarPaci();
@@ -822,7 +833,7 @@ async function vEditor(id) {
     const r = p.id ? await sb.from("planificaciones").update(fila).eq("id", p.id).select("id").single()
                    : await sb.from("planificaciones").insert(fila).select("id").single();
     if (r.error) { msg.textContent = "Error al guardar: " + r.error.message; return false; }
-    const nuevo = !p.id; p.id = r.data.id; sucio = false; if (p.docente_id === yo.id) misNivel = nivelDePlan(p);
+    const nuevo = !p.id; p.id = r.data.id; sucio = false; if (p.docente_id === yo.id) abrirNivel(nivelDePlan(p));
     let extraMsg = "";
     if (nuevo && otrosCursos.length) {
       const { data: ya } = await sb.from("planificaciones").select("curso_id").eq("docente_id", p.docente_id).eq("asignatura_slug", p.asignatura_slug).eq("unidad_n", String(p.unidad_n)).in("curso_id", otrosCursos);
