@@ -72,7 +72,7 @@ function cabecera() {
   document.getElementById("quien").textContent = yo ? `${yo.nombre} · ${ROLES[yo.rol] || "Docente"}` : "";
   document.getElementById("btnSalir").classList.toggle("hidden", !yo);
 }
-document.getElementById("btnSalir").onclick = async () => { await sb.auth.signOut(); yo = null; render(); };
+document.getElementById("btnSalir").onclick = async () => { await sb.auth.signOut(); yo = null; fechasCal = null; render(); };
 
 // ---------- datos ----------
 let debeCambiarClave = false;   // la cuenta ingresó con una clave temporal entregada por UTP
@@ -171,7 +171,9 @@ async function listarPlanes(filtro) {
 }
 
 // ---------- ruteo ----------
+let turnoRender = 0;
 async function render(vista, arg) {
+  const turno = ++turnoRender;
   cabecera();
   try {
     if (!yo) return vLogin();
@@ -180,12 +182,15 @@ async function render(vista, arg) {
     if (vista === "editar") return await vEditor(arg);
     if (vista === "paci") return await vPaci(arg);
     const dif = esDif();
-    if (dif && !["todas", "paci"].includes(pestaña)) pestaña = "todas";
-    if (!dif && yo.rol !== "utp" && pestaña !== "mis") pestaña = "mis";
+    if (dif && !["todas", "paci", "calendario"].includes(pestaña)) pestaña = "todas";
+    if (!dif && yo.rol !== "utp" && !["mis", "calendario"].includes(pestaña)) pestaña = "mis";
+    const tabCal = `<button data-tab="calendario" class="${pestaña === "calendario" ? "act" : ""}">Calendario</button>`;
     $app.innerHTML = `<nav class="tabs">
       ${dif ? "" : `<button data-tab="mis" class="${pestaña === "mis" ? "act" : ""}">Mis planificaciones</button>`}
+      ${dif ? "" : tabCal}
       ${dif ? `<button data-tab="todas" class="${pestaña === "todas" ? "act" : ""}">Todas las planificaciones</button>
-      <button data-tab="paci" class="${pestaña === "paci" ? "act" : ""}">Estudiantes PACI</button>` : ""}
+      <button data-tab="paci" class="${pestaña === "paci" ? "act" : ""}">Estudiantes PACI</button>
+      ${tabCal}` : ""}
       ${yo.rol === "utp" ? `<button data-tab="todas" class="${pestaña === "todas" ? "act" : ""}">Todas las planificaciones</button>
       <button data-tab="paci" class="${pestaña === "paci" ? "act" : ""}">Estudiantes PACI</button>
       <button data-tab="seguimiento" class="${pestaña === "seguimiento" ? "act" : ""}">Seguimiento</button>
@@ -202,9 +207,11 @@ async function render(vista, arg) {
     else if (pestaña === "seguimiento") await vSeguimiento(v);
     else if (pestaña === "cobertura") await vCobertura(v);
     else if (pestaña === "docentes") await vDocentes(v);
+    else if (pestaña === "calendario") await vCalendario(v);
     else if (pestaña === "cursos") await vCursos(v);
     else if (pestaña === "curriculo") await vCurriculo(v);
   } catch (e) {
+    if (turno !== turnoRender) return;
     console.error(e);
     $app.innerHTML = `<div class="card"><p class="error">Ocurrió un error: ${esc(e.message || e)}</p><button id="reint">Reintentar</button></div>`;
     document.getElementById("reint").onclick = () => render(vista, arg);
@@ -563,7 +570,7 @@ function alertaVista(v, m) { v.insertAdjacentHTML("afterbegin", `<div class="avi
 // ---------- editor de unidad ----------
 async function vEditor(id) {
   $app.innerHTML = `<p class="muted">Cargando planificación…</p>`;
-  const [idx] = await Promise.all([cargarIndice(), cargarCursos(), cargarPlazos()]);
+  const [idx] = await Promise.all([cargarIndice(), cargarCursos(), cargarPlazos(), cargarCalendario()]);
   let p;
   if (id && typeof id === "string") {
     const { data, error } = await sb.from("planificaciones").select("*,perfiles!planificaciones_docente_id_fkey(nombre)").eq("id", id).single();
@@ -571,7 +578,7 @@ async function vEditor(id) {
     p = data; await ponerNombres([p]);
   } else {
     p = { id: null, docente_id: yo.id, perfiles: { nombre: yo.nombre }, asignatura_slug: "", nivel_slug: "", asignatura: "", letra: "A", curso: "", semestre: "Primer Semestre",
-          unidad_n: "1", unidad_titulo: "", semanas: "", habilidades: HAB_DEF, dua: DUA_DEF, filas: [], curso_id: null, ...(id?.nuevo || {}) };
+          unidad_n: "1", unidad_titulo: "", semanas: "", inicio: null, habilidades: HAB_DEF, dua: DUA_DEF, filas: [], curso_id: null, ...(id?.nuevo || {}) };
   }
   const puedeEditar = !esDif() && (yo.rol === "utp" || p.docente_id === yo.id);
   const ro = puedeEditar ? "" : "disabled";
@@ -660,17 +667,26 @@ async function vEditor(id) {
           .map(u => `<option value="${esc(u.numero)}" ${String(u.numero) === String(p.unidad_n) ? "selected" : ""}>Unidad ${esc(u.numero)}</option>`).join("")}</select></div>
         <div style="grid-column:span 2"><label for="eUT">Título de la unidad <span class="muted" style="font-weight:400">(se completa según el programa)</span></label><input id="eUT" value="${esc(p.unidad_titulo)}" ${ro}></div>
         <div><label for="eSe">Duración (semanas)</label><input id="eSe" type="number" min="0" value="${esc(p.semanas)}" ${ro}></div>
+        <div><label for="eIni">Fecha de inicio <span class="muted" style="font-weight:400">(opcional)</span></label><input id="eIni" type="date" min="${CAL_MIN}" max="${CAL_MAX}" value="${esc(p.inicio)}" ${ro}></div>
         ${yo.rol === "utp" ? `<div style="grid-column:span 2"><label for="eDoc">Docente responsable</label><select id="eDoc">${docentes.map(d => `<option value="${esc(d.id)}" ${d.id === p.docente_id ? "selected" : ""}>${esc(d.nombre)}</option>`).join("")}</select></div>` : ""}
       </div>
+      <div id="avisoCal" class="avisocal noprint" aria-live="polite"></div>
       ${nivelBox()}
       <p class="muted noprint" id="semAyuda" style="margin:10px 0 0;font-size:13px"><b>Período / semestre:</b> cada planificación es <b>una unidad</b>, no el año completo. Marca cuándo enseñas esta unidad: <b>Primer Semestre</b> o <b>Segundo Semestre</b> según corresponda (si la unidad cruza ambos, marca el semestre en que comienza). Usa <b>Anual</b> solo si la unidad se trabaja durante todo el año, como puede pasar en un taller. Esta opción no cambia los OA, las horas ni la cobertura.</p>
     </div>
     <div id="paciBox"></div>
     ${retroCard()}
-    <div class="card hoja-wrap"><div class="hoja">${hoja(usados)}</div></div>`;
-    enlazar();
+    <div class="card hoja-wrap"><div class="hoja">${hoja(usados)}</div></div>${BTN_CAL}`;
+    enlazar(); pintarAviso();
+    document.getElementById("bCal").onclick = botonCalendario(() => p.nivel_slug);
     const ver = ++verPaci;
     cajaPaci(p, async () => !sucio && p.id ? true : puedeEditar ? await guardar() : true, () => ver === verPaci, cachePaci);
+  }
+
+  // semanas con menos clases según la fecha de inicio y la duración
+  function pintarAviso() {
+    const el = document.getElementById("avisoCal");
+    el.innerHTML = p.nivel_slug ? avisoSemanas(p) : ""; el.classList.toggle("lleno", !!(p.nivel_slug && p.inicio && parseFloat(p.semanas) > 0));
   }
 
   function retroCard() {
@@ -776,7 +792,7 @@ async function vEditor(id) {
     const c = cursosCache.find(x => x.id === eLet.value);
     if (c) { p.curso_id = c.id; p.letra = null; p.curso = nombreCurso(c); }
     else { p.curso_id = null; p.letra = eLet.value.startsWith("L:") ? eLet.value.slice(2) : ""; p.curso = p.nivel_slug && p.letra ? nivelNombre(p.nivel_slug) + " " + p.letra : ""; }
-    p.semestre = eSem.value; p.unidad_n = eUN.value; p.unidad_titulo = eUT.value; p.semanas = eSe.value;
+    p.semestre = eSem.value; p.unidad_n = eUN.value; p.unidad_titulo = eUT.value; p.semanas = eSe.value; p.inicio = eIni.value || null;
     const h = document.getElementById("eHab"), d = document.getElementById("eDua"), doc = document.getElementById("eDoc");
     if (h) p.habilidades = h.value; if (d) p.dua = d.value;
     if (doc) { p.docente_id = doc.value; p.perfiles = { nombre: doc.selectedOptions[0].textContent }; }
@@ -788,7 +804,7 @@ async function vEditor(id) {
     if (!p.asignatura_slug || !p.nivel_slug) { msg.textContent = "Elige asignatura y nivel."; return false; }
     if (!p.curso) { msg.textContent = "Elige el curso."; return false; }
     const fila = { docente_id: p.docente_id, asignatura_slug: p.asignatura_slug, nivel_slug: p.nivel_slug, asignatura: p.asignatura, letra: p.letra, curso_id: p.curso_id, curso: p.curso,
-      semestre: p.semestre, unidad_n: p.unidad_n, unidad_titulo: p.unidad_titulo, semanas: p.semanas, habilidades: p.habilidades, dua: p.dua, filas: p.filas };
+      semestre: p.semestre, unidad_n: p.unidad_n, unidad_titulo: p.unidad_titulo, semanas: p.semanas, inicio: p.inicio || null, habilidades: p.habilidades, dua: p.dua, filas: p.filas };
     const otrosCursos = !p.id ? [...extras].filter(id => id !== p.curso_id && cursosDe(p.nivel_slug).some(c => c.id === id)) : [];
     if (otrosCursos.length && !p.grupo) p.grupo = crypto.randomUUID();
     if (p.grupo) fila.grupo = p.grupo;
@@ -852,7 +868,7 @@ async function vEditor(id) {
           const c = cursosCache.find(x => x.id === cid);
           if (existen.has(cid)) { saltados.push(nombreCurso(c)); continue; }
           const { error } = await sb.from("planificaciones").insert({ docente_id: p.docente_id, asignatura_slug: p.asignatura_slug, nivel_slug: p.nivel_slug, asignatura: p.asignatura,
-            letra: null, curso_id: cid, curso: nombreCurso(c), semestre: p.semestre, unidad_n: p.unidad_n, unidad_titulo: p.unidad_titulo, semanas: p.semanas,
+            letra: null, curso_id: cid, curso: nombreCurso(c), semestre: p.semestre, unidad_n: p.unidad_n, unidad_titulo: p.unidad_titulo, semanas: p.semanas, inicio: p.inicio || null,
             habilidades: p.habilidades, dua: p.dua, grupo: p.grupo, filas: p.filas.map(f => ({ ...f, abordado: false, abordado_en: null })) });
           if (error) { mMsg.textContent = "Error en " + nombreCurso(c) + ": " + error.message; return; }
           hechos.push(nombreCurso(c));
@@ -900,14 +916,15 @@ async function vEditor(id) {
       for (const h of hermanos) {
         const ab = new Map((h.filas || []).filter(f => f.abordado).map(f => [clave(f), f.abordado_en]));
         const filas = p.filas.map(f => ({ ...f, abordado: ab.has(clave(f)), abordado_en: ab.get(clave(f)) || null }));
-        const { error } = await sb.from("planificaciones").update({ semestre: p.semestre, unidad_titulo: p.unidad_titulo, semanas: p.semanas, habilidades: p.habilidades, dua: p.dua, filas }).eq("id", h.id);
+        const { error } = await sb.from("planificaciones").update({ semestre: p.semestre, unidad_titulo: p.unidad_titulo, semanas: p.semanas, inicio: p.inicio || null, habilidades: p.habilidades, dua: p.dua, filas }).eq("id", h.id);
         if (error) malos.push(h.curso);
       }
       await cargarHermanos();
       msgEl.textContent = malos.length ? "No se pudo actualizar: " + malos.join(", ") : "Guardado en todos los cursos ✓ (" + [p.curso, ...hermanos.map(h => h.curso)].join(", ") + ")";
     };
     eUN.onchange = () => { const antes = tituloDe(p.unidad_n); leer(); if (!p.unidad_titulo || p.unidad_titulo === antes) p.unidad_titulo = tituloDe(p.unidad_n); sucio = true; dibujar(); };
-    [eUT, eSe].forEach(el => el.oninput = marcar);
+    eUT.oninput = marcar;
+    [eSe, eIni].forEach(el => el.oninput = () => { p.semanas = eSe.value; p.inicio = eIni.value || null; marcar(); pintarAviso(); });
     const doc = document.getElementById("eDoc"); if (doc) doc.onchange = () => { leer(); sucio = true; dibujar(); };
     ["eHab", "eDua"].forEach(i => { const el = document.getElementById(i); if (el) el.oninput = marcar; });
     const bF = document.getElementById("bFila");
@@ -944,6 +961,173 @@ async function vEditor(id) {
   }
   window.onbeforeunload = () => sucio ? true : undefined;
   dibujar();
+}
+
+// ---------- calendario ----------
+// Feriados legales 2027 (leyes 2.977, 19.668, 20.148, 20.299, 20.983 y 21.357). Las demás fechas las administra UTP (tabla "calendario").
+const FERIADOS = {
+  "2027-01-01": "Año Nuevo", "2027-03-26": "Viernes Santo", "2027-03-27": "Sábado Santo", "2027-05-01": "Día del Trabajo",
+  "2027-05-21": "Día de las Glorias Navales", "2027-06-21": "Día de los Pueblos Indígenas", "2027-06-28": "San Pedro y San Pablo",
+  "2027-07-16": "Virgen del Carmen", "2027-08-15": "Asunción de la Virgen", "2027-09-17": "Feriado de Fiestas Patrias",
+  "2027-09-18": "Independencia Nacional", "2027-09-19": "Glorias del Ejército", "2027-10-11": "Encuentro de Dos Mundos",
+  "2027-10-31": "Iglesias Evangélicas y Protestantes", "2027-11-01": "Todos los Santos", "2027-12-08": "Inmaculada Concepción", "2027-12-25": "Navidad" };
+const CAL_TIPOS = { receso: "Receso o vacaciones", actividad: "Actividad del liceo", evaluacion: "Evaluación", reunion: "Reunión o jornada docente", inicio: "Inicio de clases", termino: "Último día de clases" };
+const CAL_MIN = "2027-01-01", CAL_MAX = "2027-12-31";
+const isoDe = d => d.toLocaleDateString("sv-SE");
+const diaDe = iso => new Date(iso + "T12:00:00");
+const masDias = (iso, n) => { const d = diaDe(iso); d.setDate(d.getDate() + n); return isoDe(d); };
+const lunesDe = iso => masDias(iso, -((diaDe(iso).getDay() + 6) % 7));
+const finde = iso => [0, 6].includes(diaDe(iso).getDay());
+const fechaLarga = (iso, op) => diaDe(iso).toLocaleDateString("es-CL", op || { weekday: "long", day: "numeric", month: "long" }).replace(",", "");
+const rangoCL = (a, b) => a === b ? fechaLarga(a) : `${a.slice(0, 7) === b.slice(0, 7) ? +a.slice(8) : fechaLarga(a, { day: "numeric", month: "long" })} al ${fechaLarga(b, { day: "numeric", month: "long" })}`;
+let fechasCal = null, calFalla = false;
+async function cargarCalendario(forzar) {
+  if (fechasCal && !forzar) return fechasCal;
+  const { data, error } = await sb.from("calendario").select("*").order("desde");
+  calFalla = !!error;               // si falla, igual se muestran los feriados y se puede seguir planificando
+  if (error) { console.error(error); return []; }
+  fechasCal = data; return data;
+}
+const paraNivel = (e, niv) => !niv || !e.nivel_slug || e.nivel_slug === niv || (niv === "3-4-medio" && ["3-medio", "4-medio"].includes(e.nivel_slug));
+// todo lo que ocurre un día: feriado, fechas de UTP y entregas de unidades
+function eventosDia(iso, niv) {
+  const l = [];
+  if (FERIADOS[iso]) l.push({ titulo: FERIADOS[iso], cls: "feriado", etiqueta: "Feriado", sin: true, desde: iso, hasta: iso, k: "f" + iso });
+  (fechasCal || []).filter(e => e.desde <= iso && iso <= e.hasta && paraNivel(e, niv))
+    .forEach(e => l.push({ titulo: e.titulo, cls: e.tipo, etiqueta: CAL_TIPOS[e.tipo] || "", sin: e.sin_clases, desde: e.desde, hasta: e.hasta, nota: e.nota, nivel: e.nivel_slug, id: e.id, k: "u" + e.id }));
+  Object.entries(plazos || {}).filter(([, f]) => f === iso).forEach(([n]) => l.push({ titulo: `Entrega Unidad ${n} a UTP`, cls: "entrega", etiqueta: "Entrega a UTP", desde: iso, hasta: iso, k: "p" + n }));
+  return l;
+}
+// motivo por el que un día de lunes a viernes no tiene clases para ese nivel ("" si hay clases)
+function sinClases(iso, niv) {
+  const uno = (tipo, f) => { const l = (fechasCal || []).filter(e => e.tipo === tipo && (niv ? paraNivel(e, niv) : !e.nivel_slug)).map(e => e.desde).sort(); return f === "min" ? l[0] : l[l.length - 1]; };
+  const ini = uno("inicio", "max"), fin = uno("termino", "min");
+  if (ini && iso < ini) return "Antes del inicio de clases";
+  if (fin && iso > fin) return "Terminaron las clases";
+  return eventosDia(iso, niv).find(e => e.sin && (niv || !e.nivel))?.titulo || "";
+}
+const SEMANA = n => Array.from({ length: n }, (_, i) => i);
+const diasDeSemana = lunes => SEMANA(5).map(i => masDias(lunes, i));
+
+let calVista = "mes", calFecha = null;
+// dibuja el calendario dentro de un contenedor (pestaña o ventana emergente). op: {nivel, editar(evento|null, fecha)}
+function pintarCalendario(cont, op = {}) {
+  if (!calFecha) { const h = hoyISO(); calFecha = h >= "2027-03-01" && h <= CAL_MAX ? h : "2027-03-01"; }
+  const hoy = hoyISO(), mes = calFecha.slice(0, 7), primero = mes + "-01";
+  const finMes = masDias(isoDe(new Date(+mes.slice(0, 4), +mes.slice(5, 7), 1, 12)), -1);
+  const enMes = calVista === "mes", lun = lunesDe(calFecha);
+  const a = enMes ? primero : lun, b = enMes ? finMes : masDias(lun, 6);
+  const mover = n => { if (enMes) { const d = diaDe(primero); d.setMonth(d.getMonth() + n); calFecha = isoDe(d); } else calFecha = masDias(lun, 7 * n); pintarCalendario(cont, op); };
+  const titulo = enMes ? fechaLarga(primero, { month: "long", year: "numeric" }) : "Semana del " + rangoCL(lun, masDias(lun, 4));
+  const habiles = []; for (let d = a; d <= b; d = masDias(d, 1)) if (!finde(d)) habiles.push(d);
+  const con = habiles.filter(d => !sinClases(d, op.nivel)).length;
+  const chip = e => `<span class="ev ${esc(e.cls)}" title="${esc(e.titulo)}">${esc(e.titulo)}</span>`;
+  const para = e => e.nivel ? ` · Solo ${esc(nivelNombre(e.nivel))}` : "";
+  let cuerpo;
+  if (enMes) {
+    const ini = lunesDe(primero), n = Math.ceil((Math.round((diaDe(finMes) - diaDe(ini)) / 864e5) + 1) / 7) * 7;
+    const eventos = new Map();
+    for (let d = a; d <= b; d = masDias(d, 1)) eventosDia(d, op.nivel).forEach(e => eventos.set(e.k, e));
+    cuerpo = `<div class="mes"><div class="dsem">${["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"].map(x => `<span>${x}</span>`).join("")}</div>
+      <div class="dias">${SEMANA(n).map(i => { const d = masDias(ini, i), fuera = d.slice(0, 7) !== mes;
+        // los períodos largos con clases (como el DIA) se marcan solo al empezar y al terminar
+        const ev = eventosDia(d, op.nivel).filter(e => e.sin || e.hasta <= masDias(e.desde, 13) || d === e.desde || d === e.hasta);
+        if (fuera) return `<span class="dia fuera"><span class="num">${+d.slice(8)}</span></span>`;
+        return `<button class="dia ${finde(d) ? "finde" : sinClases(d, op.nivel) ? "libre" : ""} ${d === hoy ? "hoy" : ""}" data-dia="${d}" aria-label="${esc(fechaLarga(d) + (ev.length ? ": " + ev.map(e => e.titulo).join(", ") : ""))}"><span class="num">${+d.slice(8)}</span>${ev.slice(0, 3).map(chip).join("")}${ev.length > 3 ? `<span class="mas">+${ev.length - 3} más</span>` : ""}</button>`; }).join("")}</div></div>
+      <h3 class="calh">Este mes</h3>
+      ${eventos.size ? `<ul class="agenda">${[...eventos.values()].sort((x, y) => x.desde.localeCompare(y.desde)).map(e => `<li><span class="ev ${esc(e.cls)}">${esc(e.etiqueta)}</span><div><b>${esc(e.titulo)}</b><div class="muted">${esc(rangoCL(e.desde, e.hasta))}${para(e)}${e.sin ? " · Sin clases" : ""}</div>${e.nota ? `<div class="muted">${esc(e.nota)}</div>` : ""}</div>${op.editar && e.id ? `<button class="mini" data-cedit="${esc(e.id)}">Editar</button>` : ""}</li>`).join("")}</ul>` : `<p class="muted">No hay feriados ni fechas especiales.</p>`}`;
+  } else {
+    cuerpo = `<ul class="sem">${SEMANA(7).map(i => masDias(lun, i)).filter(d => !finde(d) || eventosDia(d, op.nivel).length).map(d => { const ev = eventosDia(d, op.nivel), m = sinClases(d, op.nivel);
+      return `<li class="${m || finde(d) ? "libre" : ""} ${d === hoy ? "hoy" : ""}"><div class="sd"><b>${esc(fechaLarga(d, { weekday: "long" }))}</b><span>${esc(fechaLarga(d, { day: "numeric", month: "short" }))}</span></div>
+        <div class="se">${ev.map(e => `<div><span class="ev ${esc(e.cls)}">${esc(e.etiqueta)}</span> <b>${esc(e.titulo)}</b>${para(e)}${e.nota ? `<div class="muted">${esc(e.nota)}</div>` : ""}</div>`).join("")}
+        <span class="muted">${finde(d) ? "Fin de semana" : m ? (ev.some(e => e.sin) ? "Sin clases" : esc(m)) : "Clases normales"}</span></div></li>`; }).join("")}</ul>`;
+  }
+  cont.innerHTML = `<div class="calbar"><div class="row"><button data-cmov="-1" aria-label="${enMes ? "Mes" : "Semana"} anterior">‹</button><h3 aria-live="polite">${esc(titulo)}</h3><button data-cmov="1" aria-label="${enMes ? "Mes" : "Semana"} siguiente">›</button></div>
+      <div class="row">${hoy >= CAL_MIN && hoy <= CAL_MAX ? `<button data-choy>Hoy</button>` : ""}<div class="seg" role="group" aria-label="Vista"><button data-cvis="mes" aria-pressed="${enMes}">Mes</button><button data-cvis="semana" aria-pressed="${!enMes}">Semana</button></div>${op.editar ? `<button class="pri" data-cnueva>+ Agregar fecha</button>` : ""}</div></div>
+    ${calFalla ? `<div class="aviso">No se pudieron cargar las fechas del liceo. Se muestran solo los feriados.</div>` : ""}
+    <p class="caltot"><b>${con} ${con === 1 ? "día" : "días"} de clases</b> ${enMes ? "este mes" : "esta semana"}${op.nivel ? " en " + esc(nivelNombre(op.nivel)) : ""}</p>${cuerpo}`;
+  const q = (s, f) => cont.querySelectorAll(s).forEach(f);
+  q("[data-cmov]", x => { const n = +x.dataset.cmov, tope = n < 0 ? a <= CAL_MIN : b >= CAL_MAX; x.disabled = tope; x.onclick = () => { mover(n); cont.querySelector(`[data-cmov="${n}"]`)?.focus(); }; });
+  q("[data-choy]", x => x.onclick = () => { calFecha = hoy; pintarCalendario(cont, op); });
+  q("[data-cvis]", x => x.onclick = () => { calVista = x.dataset.cvis; pintarCalendario(cont, op); });
+  q("[data-dia]", x => x.onclick = () => { calFecha = x.dataset.dia; calVista = "semana"; pintarCalendario(cont, op); });
+  q("[data-cnueva]", x => x.onclick = () => op.editar(null, enMes ? "" : calFecha));
+  q("[data-cedit]", x => x.onclick = () => op.editar(fechasCal.find(e => e.id === x.dataset.cedit)));
+}
+
+// botón flotante del editor: abre el calendario encima, sin redibujar la planificación ni tocar lo escrito
+function botonCalendario(nivel, alCerrar) {
+  return () => {
+    const antes = document.activeElement;
+    $modal.innerHTML = `<div class="card ficha" role="dialog" aria-modal="true" aria-label="Calendario"><div class="row" style="margin-bottom:8px"><h2 style="margin:0;flex:1">Calendario 2027</h2><button id="mNo">✕ Cerrar</button></div><div id="mCal"></div></div>`;
+    $modal.classList.remove("hidden");
+    const cerrar = () => { $modal.classList.add("hidden"); $modal.innerHTML = ""; $modal.onclick = null; document.removeEventListener("keydown", tecla); antes?.focus?.({ preventScroll: true }); alCerrar?.(); };
+    const tecla = e => { if (e.key === "Escape") cerrar(); };
+    document.addEventListener("keydown", tecla);
+    $modal.onclick = e => { if (e.target === $modal) cerrar(); };
+    document.getElementById("mNo").onclick = cerrar;
+    pintarCalendario(document.getElementById("mCal"), { nivel: nivel() });
+    document.getElementById("mNo").focus();
+  };
+}
+const BTN_CAL = `<button class="flotante noprint" id="bCal"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Calendario</button>`;
+
+// recorre las semanas de una unidad: cuenta solo las que tienen clases y anota las que quedan más cortas
+function semanasUnidad(inicio, cuantas, niv) {
+  const cortas = []; let hechas = 0, fin = "", lun = lunesDe(inicio), completa = true;
+  for (let v = 0; hechas < cuantas; v++, lun = masDias(lun, 7)) {
+    if (v > 60 || lun > CAL_MAX) { completa = false; break; }
+    const dias = diasDeSemana(lun).filter(d => d >= inicio);
+    const libres = dias.map(d => ({ d, m: sinClases(d, niv) })).filter(x => x.m), hay = dias.filter(d => !sinClases(d, niv));
+    if (hay.length) { hechas++; fin = hay[hay.length - 1]; }
+    if (libres.length && libres.some(x => x.m !== "Terminaron las clases" && x.m !== "Antes del inicio de clases")) cortas.push({ lun, libres, quedan: hay.length });
+  }
+  return { cortas, fin, completa };
+}
+function avisoSemanas(p) {
+  const n = Math.floor(parseFloat(p.semanas));
+  if (!p.inicio) return `<span class="muted">Si escribes la fecha de inicio, te avisamos qué semanas tienen menos clases por feriados o actividades.</span>`;
+  if (!(n > 0)) return `<span class="muted">Escribe la duración en semanas para ver cuáles tienen menos clases.</span>`;
+  const { cortas, fin, completa } = semanasUnidad(p.inicio, n, p.nivel_slug);
+  const motivo = l => { const m = new Map(); l.forEach(x => m.set(x.m, [...(m.get(x.m) || []), x.d])); return [...m].map(([t, ds]) => `${t} (${rangoCL(ds[0], ds[ds.length - 1])})`).join(", "); };
+  const hasta = !completa ? `<b>Ojo:</b> desde el ${esc(fechaLarga(p.inicio))} no alcanzan ${n} semanas antes de que terminen las clases.` : `Esta unidad terminaría cerca del <b>${esc(fechaLarga(fin))}</b>.`;
+  return hasta + (cortas.length ? `<div style="margin-top:4px"><b>Semanas con menos clases:</b></div><ul>${cortas.map(c => `<li>Semana del ${esc(fechaLarga(c.lun, { day: "numeric", month: "long" }))}: ${esc(motivo(c.libres))}. <b>${c.quedan ? `Quedan ${c.quedan} ${c.quedan === 1 ? "día" : "días"} de clases.` : "No hay clases; esta semana no se cuenta."}</b></li>`).join("")}</ul>` : ` Todas sus semanas tienen clases completas.`);
+}
+
+async function vCalendario(v) {
+  await Promise.all([cargarCalendario(true), cargarPlazos()]);
+  v.innerHTML = `<div class="card"><h2>Calendario 2027</h2><p class="muted">${yo.rol === "utp" ? "Agrega aquí recesos, actividades y otras fechas del liceo. Todos los docentes las ven al instante." : "Feriados y fechas importantes del liceo. Presiona un día para ver su semana."}</p><div id="cal"></div></div>`;
+  const cal = document.getElementById("cal"), op = yo.rol === "utp" ? { editar: (e, f) => fichaFecha(e, f, () => pintarCalendario(cal, op)) } : {};
+  pintarCalendario(cal, op);
+}
+function fichaFecha(e, fecha, listo) {
+  const x = e || { titulo: "", desde: fecha || "", hasta: "", tipo: "actividad", nivel_slug: "", sin_clases: false, nota: "" };
+  $modal.innerHTML = `<div class="card" style="max-height:92vh;overflow:auto"><h2>${e ? "Editar fecha" : "Agregar fecha"}</h2>
+    <label for="cT">Nombre</label><input id="cT" maxlength="80" value="${esc(x.titulo)}" placeholder="Por ejemplo: Receso de Fiestas Patrias">
+    <div class="grid" style="grid-template-columns:1fr 1fr;margin-top:10px"><div><label for="cD">Desde</label><input type="date" id="cD" min="${CAL_MIN}" max="${CAL_MAX}" value="${esc(x.desde)}"></div>
+    <div><label for="cH">Hasta</label><input type="date" id="cH" min="${CAL_MIN}" max="${CAL_MAX}" value="${esc(x.hasta === x.desde ? "" : x.hasta)}"></div></div>
+    <p class="muted" style="margin:4px 0 10px">Si dura un solo día, deja «Hasta» en blanco.</p>
+    <div class="grid" style="grid-template-columns:1fr 1fr"><div><label for="cK">Tipo</label><select id="cK">${Object.entries(CAL_TIPOS).map(([k, t]) => `<option value="${k}" ${x.tipo === k ? "selected" : ""}>${t}</option>`).join("")}</select></div>
+    <div><label for="cN">Para quién</label><select id="cN"><option value="">Todo el liceo</option>${NIVELES.map(([k, t]) => `<option value="${k}" ${x.nivel_slug === k ? "selected" : ""}>Solo ${t}</option>`).join("")}</select></div></div>
+    <label class="check" style="font-size:15px;margin:12px 0"><input type="checkbox" id="cS" ${x.sin_clases ? "checked" : ""}> Ese día no hay clases</label>
+    <label for="cO">Nota (opcional)</label><input id="cO" maxlength="200" value="${esc(x.nota)}">
+    <div class="row" style="margin-top:14px"><button class="pri" id="cG">Guardar</button><button id="cX">Cancelar</button><span style="flex:1"></span>${e ? `<button class="del" id="cB">Eliminar</button>` : ""}</div><p id="cM" class="error" role="alert"></p></div>`;
+  $modal.classList.remove("hidden");
+  const g = i => document.getElementById(i), cerrar = () => { $modal.classList.add("hidden"); $modal.innerHTML = ""; };
+  if (!e) g("cT").focus();
+  g("cK").onchange = () => { if (g("cK").value === "receso") g("cS").checked = true; if (["inicio", "termino"].includes(g("cK").value)) g("cS").checked = false; };
+  g("cX").onclick = cerrar;
+  const fin = async r => { if (r.error) { g("cM").textContent = "No se pudo guardar: " + r.error.message; return; } cerrar(); await cargarCalendario(true); listo(); };
+  g("cG").onclick = async () => {
+    const f = { titulo: g("cT").value.trim(), desde: g("cD").value, hasta: g("cH").value || g("cD").value, tipo: g("cK").value, nivel_slug: g("cN").value || null, sin_clases: g("cS").checked, nota: g("cO").value.trim() };
+    if (!f.titulo) { g("cM").textContent = "Escribe el nombre."; return; }
+    if (!f.desde) { g("cM").textContent = "Elige la fecha."; return; }
+    if (f.hasta < f.desde) { g("cM").textContent = "«Hasta» no puede ser antes que «Desde»."; return; }
+    if (f.desde < CAL_MIN || f.hasta > CAL_MAX) { g("cM").textContent = "La fecha debe ser del año 2027."; return; }
+    calFecha = f.desde;
+    await fin(e ? await sb.from("calendario").update(f).eq("id", e.id) : await sb.from("calendario").insert(f));
+  };
+  if (e) g("cB").onclick = async () => { cerrar(); if (await confirmar(`¿Eliminar «${e.titulo}» del calendario?`)) { const r = await sb.from("calendario").delete().eq("id", e.id); if (r.error) { alertaVista(document.getElementById("vista"), r.error.message); return; } await cargarCalendario(true); listo(); } };
 }
 
 // ---------- PACI: planificación individual por estudiante ----------
@@ -1129,6 +1313,7 @@ async function vPaci(id) {
   $app.innerHTML = `<p class="muted">Cargando planificación PACI…</p>`;
   const p = (await planesPaci({ id }))[0];
   if (!p) throw new Error("Esta planificación PACI no existe o no tienes acceso.");
+  await Promise.all([cargarCalendario(), cargarPlazos()]);
   const est = p.estudiantes_paci, edita = !esDif() && (yo.rol === "utp" || p.docente_id === yo.id), ro = edita ? "" : "disabled";
   // OA que el curso agregó después de crear esta planificación: se avisa, nunca se sobrescribe lo adaptado
   let nuevas = [], cursoPlan = null;
@@ -1187,8 +1372,9 @@ async function vPaci(id) {
         <tbody>${p.filas.map(filaHtml).join("")}
         ${edita ? `<tr class="noprint"><td colspan="5"><button id="pOA">+ Agregar OA (también de niveles anteriores)</button> <button id="pPro">+ Objetivo propio</button></td></tr>` : ""}
         <tr class="dua"><td colspan="5"><b>Resultados y ajustes al cerrar la unidad:</b> ${campo("cierre", "Qué logró, qué se ajusta para la próxima unidad")}</td></tr></tbody></table></div>
-    </div></div>`;
+    </div></div>${BTN_CAL}`;
     enlazar();
+    document.getElementById("bCal").onclick = botonCalendario(() => p.nivel_slug);
   }
   async function guardar() {
     mensaje("Guardando…");
