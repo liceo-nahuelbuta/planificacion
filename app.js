@@ -985,7 +985,10 @@ async function vEditor(id) {
     document.querySelectorAll("[data-addind]").forEach(b => b.onclick = () => { leer(); const i = +b.dataset.addind, l = indsDe(i); l.push(""); sucio = true; dibujar();
       const el = document.querySelector(`[data-ind="${i}:${l.length - 1}"]`); if (el) el.focus(); });
     document.querySelectorAll("[data-resind]").forEach(b => b.onclick = async () => { if (!(await confirmar("¿Volver a los indicadores originales del programa? Se perderán tus cambios en esta fila."))) return; leer(); delete p.filas[+b.dataset.resind].ind; sucio = true; dibujar(); });
-    document.querySelectorAll("[data-foco]").forEach(t => t.oninput = () => { p.filas[+t.dataset.foco].foco = t.value; marcar(); });
+    // Casilla de actividades: parte alta y crece sola con el texto (sin scroll interno)
+    const autoAlto = t => { if (!t.offsetParent) return; t.style.height = "auto"; t.style.height = (t.scrollHeight + 2) + "px"; };
+    document.querySelectorAll("[data-foco]").forEach(t => { autoAlto(t); t.oninput = () => { p.filas[+t.dataset.foco].foco = t.value; autoAlto(t); marcar(); }; });
+    window.onresize = () => document.querySelectorAll("[data-foco]").forEach(autoAlto);
     document.querySelectorAll("[data-h]").forEach(t => t.oninput = () => { p.filas[+t.dataset.h].horas = t.value; totH.textContent = sumaHoras(p.filas); marcar(); });
     document.querySelectorAll("[data-ok]").forEach(t => t.onchange = async () => {
       const f = p.filas[+t.dataset.ok]; f.abordado = t.checked; f.abordado_en = t.checked ? new Date().toISOString() : null;
