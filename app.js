@@ -864,7 +864,7 @@ async function vEditor(id) {
   // Unidad 0 (nivelación): OA de los niveles anteriores de la misma asignatura
   let previos = [];   // [{nivel_slug, oas}] del más cercano al más lejano
   const cargarPrevios = async () => {
-    const pos = ORDEN.indexOf(p.nivel_slug);
+    const pos = ORDEN.indexOf(p.nivel_slug === "3-4-medio" ? "3-medio" : p.nivel_slug);   // programas compartidos por 3° y 4° medio: se nivela con 6° básico a 2° medio
     const fuentes = prestado(p.asignatura_slug, p.nivel_slug);
     const niv = fuentes || (pos > 0 ? nivelesTodos(p.asignatura_slug).filter(k => { const i = ORDEN.indexOf(k); return i >= 0 && i < pos; }).reverse().map(n => ({ a: p.asignatura_slug, n })) : []);
     previos = await Promise.all(niv.map(async x => ({ nivel_slug: x.n, asignatura_slug: x.a, eje: x.eje, oas: (await curriculo(x.a, x.n)).filter(o => !x.eje || o.eje === x.eje) })));
