@@ -25,6 +25,7 @@ label{font-size:13px;font-weight:600;display:block;margin-bottom:4px}
 input,select,textarea{font:inherit;font-size:15px;padding:7px 9px;border:1px solid var(--borde);border-radius:6px;width:100%;background:#fff;color:inherit}
 input:focus,select:focus,textarea:focus,button:focus-visible{outline:2px solid var(--verde);outline-offset:1px}
 textarea{resize:vertical;min-height:110px}
+textarea.crece{display:block;resize:none;overflow:hidden;min-height:calc(var(--l,4)*1.5em + 16px)}
 .rico{min-height:260px;font-size:15px;line-height:1.45;padding:7px 9px;border:1px solid var(--borde);border-radius:0 0 6px 6px;background:#fff;white-space:pre-wrap;overflow-wrap:anywhere;cursor:text}
 .rico:focus{outline:2px solid var(--verde);outline-offset:1px}
 .rico.vacio::before{content:attr(data-ph);color:#6b776f;float:left;height:0;pointer-events:none}
