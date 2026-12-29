@@ -72,7 +72,7 @@ function cabecera() {
   document.getElementById("quien").textContent = yo ? `${yo.nombre} · ${ROLES[yo.rol] || "Docente"}` : "";
   document.getElementById("btnSalir").classList.toggle("hidden", !yo);
 }
-document.getElementById("btnSalir").onclick = async () => { await sb.auth.signOut(); yo = null; misNivel = undefined; fechasCal = null; render(); };
+document.getElementById("btnSalir").onclick = async () => { await sb.auth.signOut(); yo = null; misNivel = undefined; cursoAbierto = null; docenteTodas = ""; fechasCal = null; render(); };
 
 // ---------- datos ----------
 let debeCambiarClave = false;   // la cuenta ingresó con una clave temporal entregada por UTP
@@ -199,7 +199,7 @@ async function render(vista, arg) {
       <button data-tab="cursos" class="${pestaña === "cursos" ? "act" : ""}">Cursos</button>
       <button data-tab="curriculo" class="${pestaña === "curriculo" ? "act" : ""}">Currículo</button>` : ""}
     </nav><div id="vista"><p class="muted">Cargando…</p></div>`;
-    document.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => { pestaña = b.dataset.tab; render(); });
+    document.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => { pestaña = b.dataset.tab; cursoAbierto = null; render(); });
     const v = document.getElementById("vista");
     if (pestaña === "mis") await vMis(v);
     else if (pestaña === "todas") await vTodas(v);
@@ -284,16 +284,6 @@ function vPendiente() {
 }
 
 // ---------- listas ----------
-function tablaPlanes(lista, conDocente) {
-  if (!lista.length) return `<p class="muted">Aún no hay planificaciones.</p>`;
-  return `<div class="scroll"><table class="list"><tr>${conDocente ? "<th>Docente</th>" : ""}<th>Curso</th><th>Asignatura</th><th>Unidad</th><th>Período</th><th>Horas</th><th>OA abordados</th><th>Actualizada</th><th></th></tr>
-  ${lista.map(p => { const tot = p.filas.length, ok = p.filas.filter(f => f.abordado).length;
-    return `<tr>${conDocente ? `<td>${esc(p.perfiles?.nombre)}</td>` : ""}<td>${esc(p.curso)}</td><td>${esc(p.asignatura)}</td>
-    <td>U${esc(p.unidad_n)}${p.unidad_titulo ? ": " + esc(p.unidad_titulo) : ""}</td><td>${esc(p.semestre)}</td>
-    <td>${sumaHoras(p.filas)}</td><td><span class="pill ${ok === tot && tot ? "ok" : ""}">${ok}/${tot}</span></td>
-    <td class="muted">${new Date(p.actualizado).toLocaleDateString("es-CL")}</td>
-    <td><button class="mini" data-abrir="${esc(p.id)}">Abrir</button></td></tr>`; }).join("")}</table></div>`;
-}
 const enlazarAbrir = () => document.querySelectorAll("[data-abrir]").forEach(b => b.onclick = () => render("editar", b.dataset.abrir));
 
 // nivel real de una planificación: el de su curso (hay programas comunes a 3° y 4° medio)
@@ -367,20 +357,47 @@ async function vMis(v) {
   document.querySelectorAll("[data-crear]").forEach(b => b.onclick = () => render("editar", { nuevo: JSON.parse(b.dataset.crear) }));
   enlazarAbrir();
 }
+// carpeta abierta en "Todas las planificaciones" (null = portada con una carpeta por curso) y docente elegido
+let cursoAbierto = null, docenteTodas = "";
 async function vTodas(v) {
-  const ps = await listarPlanes();
-  const docentes = [...new Set(ps.map(p => p.perfiles?.nombre))].sort();
-  const cursos = [...new Set(ps.map(p => p.curso))].sort();
-  const asigs = [...new Set(ps.map(p => p.asignatura))].sort();
-  const opts = l => l.map(d => `<option>${esc(d)}</option>`).join("");
-  v.innerHTML = `<div class="card"><h2>${yo.rol === "utp" ? "Planificaciones del establecimiento" : "Planificaciones del liceo (solo lectura)"}</h2>
-   <div class="grid g4"><div><label for="fD">Docente</label><select id="fD"><option value="">Todos</option>${opts(docentes)}</select></div>
-   <div><label for="fC">Curso</label><select id="fC"><option value="">Todos</option>${opts(cursos)}</select></div>
-   <div><label for="fA">Asignatura</label><select id="fA"><option value="">Todas</option>${opts(asigs)}</select></div></div>
-   <div id="tl" style="margin-top:12px"></div></div>`;
-  const pinta = () => { const l = ps.filter(p => (!fD.value || p.perfiles?.nombre === fD.value) && (!fC.value || p.curso === fC.value) && (!fA.value || p.asignatura === fA.value));
-    tl.innerHTML = tablaPlanes(l, true); enlazarAbrir(); };
-  fD.onchange = fC.onchange = fA.onchange = pinta; pinta();
+  const [ps] = await Promise.all([listarPlanes(), cargarPlazos(), cargarCursos()]);
+  const utp = yo.rol === "utp", clave = p => p.curso_id || p.curso;
+  const plural = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
+  const docentes = [...new Map(ps.map(p => [p.docente_id, p.perfiles?.nombre || ""])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
+  if (!docentes.some(d => d[0] === docenteTodas)) docenteTodas = "";
+  const lista = ps.filter(p => !docenteTodas || p.docente_id === docenteTodas);
+  const carpetas = new Map();
+  lista.forEach(p => { const k = clave(p); if (!carpetas.has(k)) { const c = cursosCache.find(c => c.id === p.curso_id); carpetas.set(k, { k, nombre: c ? nombreCurso(c) : p.curso || "Sin curso", nivel: nivelDePlan(p), orden: c?.orden ?? 99, planes: [] }); } carpetas.get(k).planes.push(p); });
+  const pos = k => (ORDEN.indexOf(k) + 1) || 99;
+  const todas = [...carpetas.values()].sort((a, b) => pos(a.nivel) - pos(b.nivel) || a.orden - b.orden || a.nombre.localeCompare(b.nombre));
+  const abierta = carpetas.get(cursoAbierto);
+  if (!abierta) cursoAbierto = null;
+  const porRevisar = l => l.filter(p => estadoUnidad(p, parseInt(p.unidad_n)).k === "enviada").length;
+  const aviso = l => utp && porRevisar(l) ? `<span class="pill info">${porRevisar(l)} por revisar</span>` : "";
+  const filtro = `<div style="max-width:340px;margin-top:12px"><label for="fD">Ver planificaciones de</label><select id="fD"><option value="">Todos los docentes</option>${docentes.map(([id, n]) => `<option value="${esc(id)}" ${id === docenteTodas ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></div>`;
+  // 7° y 8° tienen un solo curso cada uno: van juntos
+  const titulo = c => /-basico$/.test(c.nivel) ? "7° y 8° básico" : nivelNombre(c.nivel);
+  let cuerpo = "";
+  if (abierta) {
+    const grupos = new Map();
+    abierta.planes.forEach(p => { const k = p.asignatura_slug + "|" + p.docente_id; if (!grupos.has(k)) grupos.set(k, []); grupos.get(k).push(p); });
+    cuerpo = [...grupos.values()].sort((a, b) => a[0].asignatura.localeCompare(b[0].asignatura) || (a[0].perfiles?.nombre || "").localeCompare(b[0].perfiles?.nombre || "")).map(l => `<div class="card"><h3 style="margin:0 0 10px">${esc(l[0].asignatura)} <span class="doc">· ${esc(l[0].perfiles?.nombre)}</span></h3><div class="unis">${
+      l.sort((a, b) => (parseInt(a.unidad_n) || 0) - (parseInt(b.unidad_n) || 0)).map(p => { const e = estadoUnidad(p, parseInt(p.unidad_n)), tot = p.filas.length, ok = p.filas.filter(f => f.abordado).length;
+        return `<div class="uni"><div class="un">Unidad ${esc(p.unidad_n || "?")} <span class="pill ${e.cls}">${e.txt}</span></div><div class="ut">${esc(p.unidad_titulo)}</div>
+        <div class="muted">${esc(p.semestre)} · ${sumaHoras(p.filas)} h · ${ok}/${tot} ${esTaller(p.asignatura_slug) ? "objetivos" : "OA"} abordados</div>
+        <div class="muted">Actualizada el ${new Date(p.actualizado).toLocaleDateString("es-CL")}</div>
+        <button class="mini pri" data-abrir="${esc(p.id)}">Abrir</button></div>`; }).join("")}</div></div>`).join("");
+  } else {
+    cuerpo = [...new Set(todas.map(titulo))].map(t => `<h3 class="tnivel">${esc(t)}</h3><div class="niveles">${todas.filter(c => titulo(c) === t).map(c =>
+      `<button class="nivel" data-curso="${esc(c.k)}"><span class="nn">${esc(c.nombre)}</span><span class="nc">${plural(c.planes.length, "planificación", "planificaciones")}</span>${aviso(c.planes)}</button>`).join("")}</div>`).join("") || `<p class="muted">Aún no hay planificaciones.</p>`;
+  }
+  v.innerHTML = abierta
+    ? `<div class="card"><button id="bCarpetas">← Ver todos los cursos</button><h2 style="margin:12px 0 4px">${esc(abierta.nombre)}</h2><div class="row"><span>${plural(abierta.planes.length, "planificación", "planificaciones")}</span>${aviso(abierta.planes)}</div>${filtro}</div>${cuerpo}`
+    : `<div class="card"><h2>${utp ? "Planificaciones del establecimiento" : "Planificaciones del liceo (solo lectura)"}</h2><p class="muted" style="margin:0">Elige un curso para ver sus planificaciones, ordenadas por asignatura.</p>${filtro}${cuerpo}</div>`;
+  document.querySelectorAll("[data-curso]").forEach(b => b.onclick = async () => { cursoAbierto = b.dataset.curso; await render(); window.scrollTo(0, 0); });
+  if (abierta) document.getElementById("bCarpetas").onclick = () => { cursoAbierto = null; render(); };
+  document.getElementById("fD").onchange = e => { docenteTodas = e.target.value; render(); };
+  enlazarAbrir();
 }
 async function vCobertura(v) {
   const [ps, idx] = await Promise.all([listarPlanes(), cargarIndice()]);
