@@ -605,6 +605,128 @@ async function editorUnidades(v, idx) {
 function alertaVista(v, m) { v.insertAdjacentHTML("afterbegin", `<div class="aviso">${esc(m)}</div>`); }
 
 // ---------- editor de unidad ----------
+// ---------- formato de texto (negrita, cursiva, subrayado y viñetas) ----------
+// El texto se guarda simple, igual que siempre (f.foco, f.ind). El formato va aparte, en f.fmt = { "texto": [[desde, hasta, "biu"], …] }.
+// Nunca se guarda ni se lee HTML: al mostrar, cada trozo pasa por esc() y solo se agregan las etiquetas b, i y u.
+const MARCA = { b: "bold", i: "italic", u: "underline" }, VIN = "• ";
+const rangos = (f, t) => {
+  const l = f.fmt && typeof f.fmt === "object" && Object.hasOwn(f.fmt, t) ? f.fmt[t] : null; let fin = 0;
+  return (Array.isArray(l) ? l : []).filter(x => Array.isArray(x) && Number.isInteger(x[0]) && Number.isInteger(x[1]) && x[0] >= fin && x[1] > x[0] && x[1] <= t.length && /^[biu]{1,3}$/.test(x[2]) && (fin = x[1]));
+};
+const trozo = (t, rs, a, b) => {
+  let h = "", p = a;
+  for (const [x, y, m] of rs) {
+    const d = Math.max(x, a), e = Math.min(y, b); if (d >= e) continue;
+    const k = ["b", "i", "u"].filter(c => m.includes(c));
+    h += esc(t.slice(p, d)) + k.map(c => `<${c}>`).join("") + esc(t.slice(d, e)) + k.reverse().map(c => `</${c}>`).join(""); p = e;
+  }
+  return h + esc(t.slice(p, b));
+};
+const conFormato = (f, txt) => { const t = String(txt ?? ""); return trozo(t, rangos(f, t), 0, t.length); };
+// en la casilla, cada línea es un <div>
+const lineasRico = (txt, rs) => { let p = 0; return txt.split("\n").map(l => { const h = trozo(txt, rs, p, p + l.length); p += l.length + 1; return `<div>${h || "<br>"}</div>`; }).join(""); };
+const editorRico = (f, i) => { const t = String(f.foco ?? ""); return `<div class="rico screen-only${t ? "" : " vacio"}" contenteditable="true" spellcheck="true" role="textbox" aria-multiline="true" aria-label="Actividades principales y evaluación" data-foco="${i}" data-ph="• Actividad clave 1: …&#10;• Actividad clave 2: …&#10;• Evaluación (tipo / ejemplo): …">${lineasRico(t, rangos(f, t))}</div>`; };
+const barra = vin => `<div class="barra noprint" role="toolbar" aria-label="Formato del texto"><button type="button" data-f="b"><b>Negrita</b></button><button type="button" data-f="i"><i>Cursiva</i></button><button type="button" data-f="u"><u>Subrayado</u></button>${vin ? `<button type="button" data-f="v">• Viñetas</button>` : ""}<span class="barmsg" aria-live="polite"></span></div>`;
+// lee lo escrito (sea como sea que lo haya armado el navegador) y devuelve texto simple + rangos
+function leerRico(raiz) {
+  const BLO = /^(DIV|P|LI|UL|OL|H[1-6]|BLOCKQUOTE|PRE)$/, r = []; let t = "", pend = false, fresca = true;
+  const pon = (s, m) => {
+    if (pend) { t += "\n"; pend = false; } if (!s) return; fresca = false;
+    if (m) { const u = r.at(-1); if (u && u[1] === t.length && u[2] === m) u[1] += s.length; else r.push([t.length, t.length + s.length, m]); }
+    t += s;
+  };
+  const ultimo = n => { for (; n && n !== raiz && !BLO.test(n.nodeName); n = n.parentNode) if (n.nextSibling) return false; return true; };
+  const ver = (n, b, i, u) => {
+    if (n.nodeType === 3) return pon(n.data.replace(/\u00a0/g, " ").replace(/\r/g, ""), (b ? "b" : "") + (i ? "i" : "") + (u ? "u" : ""));
+    if (n.nodeType !== 1 && n.nodeType !== 11) return;
+    if (n.nodeName === "BR") { if (ultimo(n)) pon("", ""); else { pon("", ""); t += "\n"; } fresca = false; return; }
+    const blo = n !== raiz && BLO.test(n.nodeName);
+    if (blo) { if (pend || !fresca) t += "\n"; pend = false; fresca = true; }
+    if (/^(B|STRONG)$/.test(n.nodeName)) b = true; if (/^(I|EM)$/.test(n.nodeName)) i = true; if (n.nodeName === "U") u = true;
+    const e = n.style; if (e) { if (e.fontWeight) b = e.fontWeight === "bold" || parseInt(e.fontWeight) >= 600; if (e.fontStyle) i = e.fontStyle === "italic"; if (/underline/.test(e.textDecoration)) u = true; }
+    n.childNodes.forEach(x => ver(x, b, i, u));
+    if (blo) { pend = true; fresca = false; }
+  };
+  ver(raiz, false, false, false);
+  return { t, r };
+}
+function recortar({ t, r }) { const a = t.length - t.trimStart().length, s = t.trim(); return { t: s, r: r.map(([x, y, m]) => [Math.max(0, x - a), Math.min(s.length, y - a), m]).filter(x => x[1] > x[0]) }; }
+const selEn = el => { const s = getSelection(); return s.rangeCount && el.contains(s.anchorNode) && el.contains(s.focusNode) ? s.getRangeAt(0) : null; };
+const medir = (el, n, o) => { const g = document.createRange(); g.setStart(el, 0); g.setEnd(n, o); return leerRico(g.cloneContents()).t.length; };
+function punto(linea, k) {   // posición k dentro de una línea
+  const w = document.createTreeWalker(linea, NodeFilter.SHOW_TEXT); let n, u = null;
+  while ((n = w.nextNode())) { u = n; if (k <= n.length) return [n, k]; k -= n.length; }
+  return u ? [u, u.length] : [linea, 0];
+}
+function cursorEn(el, a, b = a) {
+  const pos = k => { let l = el.firstElementChild; while (l.nextElementSibling && k > l.textContent.length) { k -= l.textContent.length + 1; l = l.nextElementSibling; } return punto(l, k); };
+  getSelection().setBaseAndExtent(...pos(a), ...pos(b));
+}
+// deja siempre una línea por <div>, para que las viñetas funcionen en todos los navegadores
+function ordenar(el) {
+  const bien = el.firstChild && [...el.childNodes].every(d => d.nodeName === "DIV" && !d.querySelector("div,p,ul,ol,li") && !d.textContent.includes("\n") && [...d.querySelectorAll("br")].every(b => !d.textContent && d.querySelectorAll("br").length === 1));
+  if (bien) return;
+  const g = selEn(el), a = g && medir(el, g.startContainer, g.startOffset), b = g && medir(el, g.endContainer, g.endOffset), { t, r } = leerRico(el);
+  el.innerHTML = lineasRico(t, r); if (g) cursorEn(el, a, b);
+}
+const lineasSel = (el, g) => [...el.children].filter(d => g.intersectsNode(d) && (g.collapsed || !(g.endContainer === d && g.endOffset === 0 && d !== el.firstElementChild)));
+function vinetas(el) {
+  ordenar(el); const g = selEn(el); if (!g) return;
+  const col = g.collapsed, ini = medir(el, g.startContainer, g.startOffset), s = getSelection();
+  let ls = lineasSel(el, g); if (ls.length > 1) ls = ls.filter(l => l.textContent.trim()); if (!ls.length) return;
+  const quitar = ls.every(l => l.textContent.startsWith("•")); let d = 0;
+  for (const l of ls) {
+    const tiene = l.textContent.startsWith("•");
+    if (quitar) { const n = l.textContent.startsWith(VIN) ? 2 : 1; s.setBaseAndExtent(...punto(l, 0), ...punto(l, n)); document.execCommand("delete"); d -= n; }
+    else if (!tiene) { s.collapse(...punto(l, 0)); document.execCommand("insertText", false, VIN); d += 2; }
+  }
+  if (col) cursorEn(el, Math.max(0, ini + d)); else { const x = ls[0], y = ls.at(-1); if (x.isConnected && y.isConnected) s.setBaseAndExtent(...punto(x, 0), ...punto(y, y.textContent.length)); }
+}
+const pegadoLimpio = t => t.replace(/\r\n?/g, "\n").replace(/^[ \t]*(?:[·•●▪◦‣§\uf0b7\uf0a7]|o(?=\t))[ \t\u00a0]*/gm, VIN).replace(/[\t\u00a0]/g, " ").replace(/\n{3,}/g, "\n\n").replace(/^\n+|\s+$/g, "");
+// conecta casillas y barras; alCambiar(el) se llama con cada cambio
+function activarRico(alCambiar) {
+  let ult = null;
+  const casillas = [...document.querySelectorAll("[data-foco],[data-ind]")];
+  const barraDe = el => el.closest("td").querySelector(".barra");
+  casillas.forEach(el => {
+    const multi = "foco" in el.dataset;
+    el.oninput = e => { if (multi && !e.isComposing) ordenar(el); if (multi) el.classList.toggle("vacio", !el.textContent); alCambiar(el); };
+    el.addEventListener("compositionend", () => { if (multi) { ordenar(el); alCambiar(el); } });
+    el.onpaste = e => {
+      e.preventDefault(); let t = pegadoLimpio(e.clipboardData.getData("text/plain")); if (!multi) t = t.replace(/^• /, "").replace(/\s*\n\s*(• )?/g, " ");
+      if (t) document.execCommand("insertText", false, t);
+    };
+    el.ondragstart = el.ondrop = e => e.preventDefault();
+    el.onkeydown = e => {
+      if (e.key !== "Enter" || e.isComposing) return;
+      if (!multi) { e.preventDefault(); el.blur(); return; }
+      const g = selEn(el); if (!g || !g.collapsed || e.shiftKey) return;
+      const l = [...el.children].find(d => d.contains(g.startContainer)); if (!l || !l.textContent.startsWith(VIN)) return;
+      if (l.textContent.trim() === "•") { e.preventDefault(); getSelection().setBaseAndExtent(...punto(l, 0), ...punto(l, l.textContent.length)); document.execCommand("delete"); return; }
+      if (medir(l, g.startContainer, g.startOffset) < 2) return;
+      e.preventDefault(); document.execCommand("insertParagraph"); document.execCommand("insertText", false, VIN);
+    };
+  });
+  document.onselectionchange = () => {
+    const el = casillas.find(c => c.isConnected && selEn(c)); if (el) ult = { el, g: selEn(el).cloneRange() };
+    document.querySelectorAll(".barra").forEach(b => { const mia = el && barraDe(el) === b;
+      b.querySelectorAll("[data-f]").forEach(x => { const k = x.dataset.f, l = mia && k === "v" && [...el.children].find(d => d.contains(selEn(el).startContainer));
+        x.setAttribute("aria-pressed", !!(mia && (k === "v" ? l && l.textContent.startsWith("•") : document.queryCommandState(MARCA[k])))); }); });
+  };
+  document.querySelectorAll(".barra").forEach(b => {
+    const msg = b.querySelector(".barmsg"); b.onmousedown = e => e.preventDefault();   // no perder la selección
+    b.querySelectorAll("[data-f]").forEach(x => { x.setAttribute("aria-pressed", "false"); x.onclick = () => {
+      const td = b.closest("td"), k = x.dataset.f; let el = ult && td.contains(ult.el) ? ult.el : null; msg.textContent = "";
+      if (!el) { el = td.querySelector("[data-foco]"); if (!el) { msg.textContent = "Primero selecciona con el mouse las palabras de un indicador."; return; } el.focus(); cursorEn(el, leerRico(el).t.length); }
+      else if (!selEn(el)) { el.focus(); getSelection().removeAllRanges(); getSelection().addRange(ult.g); }
+      if (k === "v") return vinetas(el);
+      const solo = selEn(el)?.collapsed;
+      document.execCommand("styleWithCSS", false, false); document.execCommand(MARCA[k]); document.onselectionchange();
+      if (solo && document.queryCommandState(MARCA[k])) msg.textContent = "Lo que escribas ahora saldrá con este formato. Para cambiar algo ya escrito, selecciónalo primero.";
+    }; });
+  });
+}
+
 async function vEditor(id) {
   $app.innerHTML = `<p class="muted">Cargando planificación…</p>`;
   const [idx] = await Promise.all([cargarIndice(), cargarCursos(), cargarPlazos(), cargarCalendario()]);
@@ -776,11 +898,11 @@ async function vEditor(id) {
         ${puedeEditar ? `<div class="editbar"><button class="mini" data-up="${i}" aria-label="Subir">↑</button><button class="mini" data-down="${i}" aria-label="Bajar">↓</button><button class="mini del" data-rm="${i}">Quitar</button></div>` : ""}
       </td>
       <td>${puedeEditar
-        ? `<ul class="ind">${inds.map((x, j) => `<li><span class="indtxt" contenteditable="true" spellcheck="true" data-ind="${i}:${j}" title="Clic para editar">${esc(x)}</span><button class="xind noprint" data-xind="${i}:${j}" title="Quitar este indicador" aria-label="Quitar indicador">✕</button></li>`).join("")}</ul>
+        ? `${inds.length ? barra(false) : ""}<ul class="ind">${inds.map((x, j) => `<li><span class="indtxt" contenteditable="true" spellcheck="true" data-ind="${i}:${j}" title="Clic para editar">${conFormato(f, x)}</span><button class="xind noprint" data-xind="${i}:${j}" title="Quitar este indicador" aria-label="Quitar indicador">✕</button></li>`).join("")}</ul>
           ${!inds.length ? `<span class="muted noprint">Escribe los indicadores de este objetivo con «+ Indicador».</span>` : ""}
           <div class="indbar noprint"><button class="mini" data-addind="${i}">+ Indicador</button></div>`
-        : inds.length ? `<ul class="ind">${inds.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : `<span class="muted">Sin indicadores.</span>`}</td>
-      <td>${puedeEditar ? `<textarea class="screen-only" data-foco="${i}" placeholder="• Actividad clave 1: …&#10;• Actividad clave 2: …&#10;• Evaluación (tipo / ejemplo): …">${esc(f.foco)}</textarea><div class="foco-print print-only" style="display:none">${esc(f.foco)}</div>` : `<div class="foco-print">${esc(f.foco)}</div>`}</td>
+        : inds.length ? `<ul class="ind">${inds.map(x => `<li>${conFormato(f, x)}</li>`).join("")}</ul>` : `<span class="muted">Sin indicadores.</span>`}</td>
+      <td>${puedeEditar ? `${barra(true)}${editorRico(f, i)}<div class="foco-print print-only" style="display:none">${conFormato(f, f.foco)}</div>` : `<div class="foco-print">${conFormato(f, f.foco)}</div>`}</td>
       <td class="horas">${puedeEditar ? `<input type="number" min="0" step="1" data-h="${i}" value="${esc(f.horas)}" style="text-align:center" class="screen-only" aria-label="Horas"><div class="print-only" style="display:none">${f.horas ? esc(f.horas) + " hrs." : ""}</div>` : (f.horas ? esc(f.horas) + " hrs." : "")}</td>
     </tr>`;
   }
@@ -815,11 +937,11 @@ async function vEditor(id) {
         ${puedeEditar ? `<div class="editbar"><button class="mini" data-up="${i}" aria-label="Subir">↑</button><button class="mini" data-down="${i}" aria-label="Bajar">↓</button><button class="mini del" data-rm="${i}">Quitar</button></div>` : ""}
       </td>
       <td>${!oa ? "" : puedeEditar
-        ? `<ul class="ind">${inds.map((x, j) => `<li><span class="indtxt" contenteditable="true" spellcheck="true" data-ind="${i}:${j}" title="Clic para editar">${esc(x)}</span><button class="xind noprint" data-xind="${i}:${j}" title="Quitar este indicador" aria-label="Quitar indicador">✕</button></li>`).join("")}</ul>
+        ? `${inds.length ? barra(false) : ""}<ul class="ind">${inds.map((x, j) => `<li><span class="indtxt" contenteditable="true" spellcheck="true" data-ind="${i}:${j}" title="Clic para editar">${conFormato(f, x)}</span><button class="xind noprint" data-xind="${i}:${j}" title="Quitar este indicador" aria-label="Quitar indicador">✕</button></li>`).join("")}</ul>
           ${!inds.length ? `<span class="muted noprint">${oa.indicadores?.length ? "Quitaste todos los indicadores." : "El programa no trae indicadores para este OA."}</span>` : ""}
           <div class="indbar noprint"><button class="mini" data-addind="${i}">+ Indicador</button>${f.ind ? `<button class="mini" data-resind="${i}" title="Volver a los indicadores del programa">Restaurar originales</button>` : ""}</div>`
-        : inds.length ? `<ul class="ind">${inds.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : `<span class="muted">Sin indicadores.</span>`}</td>
-      <td>${puedeEditar ? `<textarea class="screen-only" data-foco="${i}" placeholder="• Actividad clave 1: …&#10;• Actividad clave 2: …&#10;• Evaluación (tipo / ejemplo): …">${esc(f.foco)}</textarea><div class="foco-print print-only" style="display:none">${esc(f.foco)}</div>` : `<div class="foco-print">${esc(f.foco)}</div>`}</td>
+        : inds.length ? `<ul class="ind">${inds.map(x => `<li>${conFormato(f, x)}</li>`).join("")}</ul>` : `<span class="muted">Sin indicadores.</span>`}</td>
+      <td>${puedeEditar ? `${barra(true)}${editorRico(f, i)}<div class="foco-print print-only" style="display:none">${conFormato(f, f.foco)}</div>` : `<div class="foco-print">${conFormato(f, f.foco)}</div>`}</td>
       <td class="horas">${puedeEditar ? `<input type="number" min="0" step="1" data-h="${i}" value="${esc(f.horas)}" style="text-align:center" class="screen-only" aria-label="Horas"><div class="print-only" style="display:none">${f.horas ? esc(f.horas) + " hrs." : ""}</div>` : (f.horas ? esc(f.horas) + " hrs." : "")}</td>
     </tr>`;
   }
@@ -972,23 +1094,23 @@ async function vEditor(id) {
       const t = document.querySelector(`[data-ptxt="${p.filas.length - 1}"]`); if (t) t.focus(); };
     document.querySelectorAll("[data-ptxt]").forEach(t => t.oninput = () => { p.filas[+t.dataset.ptxt].texto = t.value; marcar(); });
     document.querySelectorAll("[data-oa]").forEach(s => s.onchange = () => { leer(); const f = p.filas[+s.dataset.oa], o = todos().find(x => x.codigo === s.value);
-      f.oa = s.value; delete f.ind; if (o && o.nivel_slug !== p.nivel_slug) f.nivel = o.nivel_slug; else delete f.nivel; sucio = true; dibujar(); });
+      const rs = rangos(f, f.foco || ""); f.oa = s.value; delete f.ind; delete f.fmt; if (rs.length) f.fmt = { [f.foco]: rs }; if (o && o.nivel_slug !== p.nivel_slug) f.nivel = o.nivel_slug; else delete f.nivel; sucio = true; dibujar(); });
     // indicadores: el docente puede editarlos, quitarlos o agregar (solo en su planificación; f.ind guarda su lista)
     const indsDe = i => { const f = p.filas[i]; if (!f.ind) f.ind = [...(todos().find(o => o.codigo === f.oa)?.indicadores || [])]; return f.ind; };
     const ij = s => s.split(":").map(Number);
-    document.querySelectorAll("[data-ind]").forEach(el => {
-      el.oninput = () => { const [i, j] = ij(el.dataset.ind); indsDe(i)[j] = el.textContent; marcar(); };
-      el.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); el.blur(); } };
-      el.onblur = () => { const [i, j] = ij(el.dataset.ind), f = p.filas[i]; if (f.ind && !f.ind[j]?.trim()) { f.ind.splice(j, 1); dibujar(); } else if (f.ind) f.ind[j] = f.ind[j].trim(); };
-    });
+    // texto simple en f.ind / f.foco y formato aparte en f.fmt, siempre leídos juntos desde la fila
+    const anotar = i => {
+      const f = p.filas[i], fmt = {}, guarda = x => { if (x.r.length) fmt[x.t] = x.r; return x.t; };
+      document.querySelectorAll(`[data-ind^="${i}:"]`).forEach(el => { const t = guarda(recortar(leerRico(el))); if (f.ind) f.ind[ij(el.dataset.ind)[1]] = t; });
+      const c = document.querySelector(`[data-foco="${i}"]`); if (c) f.foco = guarda(leerRico(c));
+      if (Object.keys(fmt).length) f.fmt = fmt; else delete f.fmt;
+    };
+    activarRico(el => { const i = +(el.dataset.foco ?? ij(el.dataset.ind)[0]); if (el.dataset.ind) indsDe(i); anotar(i); marcar(); });
+    document.querySelectorAll("[data-ind]").forEach(el => el.onblur = () => { const [i, j] = ij(el.dataset.ind), f = p.filas[i]; if (f.ind && !f.ind[j]?.trim()) { f.ind.splice(j, 1); dibujar(); } });
     document.querySelectorAll("[data-xind]").forEach(b => b.onclick = () => { leer(); const [i, j] = ij(b.dataset.xind); indsDe(i).splice(j, 1); sucio = true; dibujar(); });
     document.querySelectorAll("[data-addind]").forEach(b => b.onclick = () => { leer(); const i = +b.dataset.addind, l = indsDe(i); l.push(""); sucio = true; dibujar();
       const el = document.querySelector(`[data-ind="${i}:${l.length - 1}"]`); if (el) el.focus(); });
-    document.querySelectorAll("[data-resind]").forEach(b => b.onclick = async () => { if (!(await confirmar("¿Volver a los indicadores originales del programa? Se perderán tus cambios en esta fila."))) return; leer(); delete p.filas[+b.dataset.resind].ind; sucio = true; dibujar(); });
-    // Casilla de actividades: parte alta y crece sola con el texto (sin scroll interno)
-    const autoAlto = t => { if (!t.offsetParent) return; t.style.height = "auto"; t.style.height = (t.scrollHeight + 2) + "px"; };
-    document.querySelectorAll("[data-foco]").forEach(t => { autoAlto(t); t.oninput = () => { p.filas[+t.dataset.foco].foco = t.value; autoAlto(t); marcar(); }; });
-    window.onresize = () => document.querySelectorAll("[data-foco]").forEach(autoAlto);
+    document.querySelectorAll("[data-resind]").forEach(b => b.onclick = async () => { if (!(await confirmar("¿Volver a los indicadores originales del programa? Se perderán tus cambios en esta fila."))) return; leer(); const f = p.filas[+b.dataset.resind], rs = rangos(f, f.foco || ""); delete f.ind; delete f.fmt; if (rs.length) f.fmt = { [f.foco]: rs }; sucio = true; dibujar(); });
     document.querySelectorAll("[data-h]").forEach(t => t.oninput = () => { p.filas[+t.dataset.h].horas = t.value; totH.textContent = sumaHoras(p.filas); marcar(); });
     document.querySelectorAll("[data-ok]").forEach(t => t.onchange = async () => {
       const f = p.filas[+t.dataset.ok]; f.abordado = t.checked; f.abordado_en = t.checked ? new Date().toISOString() : null;
