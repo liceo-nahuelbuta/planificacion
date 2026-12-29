@@ -76,6 +76,13 @@ table.list th{font-size:12px;color:#56645b;font-weight:600}
 .bienv img{height:110px}
 .bienv h1{font-size:28px;margin:0;color:var(--verde2);line-height:1.1}
 
+/* ---- Autoría: pie en todas las páginas, más destacado en el ingreso ---- */
+.credito{max-width:1280px;margin:0 auto;padding:14px 16px 22px;text-align:center;font-size:13px;line-height:1.5;color:#56645b}
+.credito p{margin:0}
+.credito .autor{font-weight:600;color:var(--verde2)}
+main:has(#fIn)+.credito{font-size:14px}
+main:has(#fIn)+.credito .autor{font-size:17px}
+
 /* ---- Hoja de planificación ---- */
 .hoja{background:#fff;border:1px solid var(--borde);padding:16px}
 .hoja .enc0{display:flex;align-items:center;gap:12px;margin-bottom:4px}
@@ -155,7 +162,7 @@ button.dia:hover{background:var(--verde-claro)}
 .sem .se{flex:1;display:grid;gap:5px}
 .flotante{position:fixed;right:18px;bottom:18px;z-index:5;display:flex;gap:8px;align-items:center;padding:12px 18px;border-radius:28px;background:var(--verde);color:#fff;font-size:16px;font-weight:600;border:2px solid #fff;box-shadow:0 3px 12px #0005}
 .flotante:hover{background:var(--verde2)}
-main:has(.flotante){padding-bottom:90px}
+main:has(.flotante)+.credito{padding-bottom:90px}
 .avisocal{margin-top:12px;font-size:14px}
 .avisocal.lleno{background:var(--amarillo-suave);border:1px solid #e6dc6a;border-radius:8px;padding:10px 12px}
 .avisocal ul{margin:4px 0 0;padding-left:20px}
@@ -184,7 +191,7 @@ main:has(.flotante){padding-bottom:90px}
 @media print{
   @page{size:letter landscape;margin:8mm}
   body{background:#fff}
-  header.top,nav.tabs,.noprint,.editbar,.screen-only,.card:not(.hoja-wrap){display:none!important}
+  header.top,nav.tabs,.credito,.noprint,.editbar,.screen-only,.card:not(.hoja-wrap){display:none!important}
   .print-only{display:block!important}
   main{max-width:none;padding:0}
   .hoja-wrap{border:none;padding:0;margin:0}
@@ -214,6 +221,10 @@ main:has(.flotante){padding-bottom:90px}
   <button id="btnSalir" class="hidden">Cerrar sesión</button>
 </header>
 <main id="app"><p class="muted">Cargando…</p></main>
+<footer class="credito">
+  <p class="autor">Plataforma creada por profesor Claudio Uribe Molina</p>
+  <p>Magíster en Diseño, Magíster en Educación mención Diseño e Innovación Curricular (c)</p>
+</footer>
 <div id="modal" class="hidden"></div>
 <script src="supabase.js"></script>
 <script src="app.js"></script>
