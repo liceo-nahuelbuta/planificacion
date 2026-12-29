@@ -222,7 +222,7 @@ async function render(vista, arg) {
 // ---------- ingreso / registro ----------
 // campo de contraseña con botón para verla; siempre parte oculta
 const ICO_OJO = `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 12S5.5 5 12 5s10.5 7 10.5 7-4 7-10.5 7S1.5 12 1.5 12z"/><circle cx="12" cy="12" r="3.2"/><path class="raya" d="M4 3l16 18"/></svg>`;
-const campoClave = (id, attrs) => `<div class="clave"><input id="${id}" type="password" ${attrs} required autocapitalize="none" autocorrect="off" spellcheck="false"><button type="button" class="ojo" data-ojo="${id}" aria-label="Ver contraseña">${ICO_OJO}<span>Ver</span></button></div>`;
+const campoClave = (id, attrs) => `<div class="clave"><input id="${id}" type="password" ${attrs} required autocapitalize="none" autocorrect="off" spellcheck="false"><button type="button" class="ojo" data-ojo="${id}" aria-label="Ver contraseña">${ICO_OJO}<span>Ver</span></button><div class="mayus" role="status"></div></div>`;
 function mostrarClave(b, ver) {
   const i = document.getElementById(b.dataset.ojo), a = i.selectionStart, z = i.selectionEnd;
   i.type = ver ? "text" : "password";
@@ -231,6 +231,20 @@ function mostrarClave(b, ver) {
   b.setAttribute("aria-label", ver ? "Ocultar contraseña" : "Ver contraseña");
   b.querySelector("span").textContent = ver ? "Ocultar" : "Ver";
 }
+// aviso de Bloq Mayús en la contraseña que se está escribiendo; los teclados de celular no informan ese estado
+let mayus = false, campoMayus = null;
+function avisarMayus() {
+  document.querySelectorAll(".mayus").forEach(d => {
+    const t = mayus && d.parentElement.contains(campoMayus) ? "⇪ Mayúsculas activadas (tecla Bloq Mayús)" : "";
+    if (d.textContent !== t) d.textContent = t;
+  });
+}
+const leerMayus = e => { if (e.getModifierState) { mayus = e.getModifierState("CapsLock"); avisarMayus(); } };
+document.addEventListener("keydown", leerMayus);
+document.addEventListener("keyup", leerMayus);
+document.addEventListener("mousedown", e => { if (e.target.matches?.(".clave input")) leerMayus(e); });
+// solo cambia al pasar a otro campo: si se quitara al salir, el botón Ingresar se movería justo al presionarlo
+document.addEventListener("focusin", e => { if (e.target.matches("input")) { campoMayus = e.target; avisarMayus(); } });
 // el campo no pierde el foco: en el celular el teclado sigue abierto
 document.addEventListener("mousedown", e => { if (e.target.closest?.(".ojo")) e.preventDefault(); });
 document.addEventListener("click", e => { const b = e.target.closest?.(".ojo"); if (b) mostrarClave(b, !b.classList.contains("viendo")); });

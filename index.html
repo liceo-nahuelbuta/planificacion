@@ -41,9 +41,11 @@ button.pri:hover{background:var(--verde2)}
 button:disabled{opacity:.5;cursor:default}
 button.mini{padding:2px 8px;font-size:12px}
 button.del{border-color:var(--rojo);color:var(--rojo)}
-.clave{display:flex;gap:6px;margin-bottom:4px}
+.clave{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:4px}
 .clave input{flex:1;min-height:44px}
 .clave input::-ms-reveal{display:none}
+.mayus{flex-basis:100%;background:var(--amarillo-suave);border:1px solid #e6dc6a;border-radius:6px;padding:7px 10px;font-size:15px;font-weight:600;color:#5d5800}
+.mayus:empty{display:none}
 .ojo{display:flex;align-items:center;justify-content:center;gap:6px;flex:none;width:108px;min-height:44px;padding:0 8px;font-weight:600;background:var(--verde-claro)}
 .ojo.viendo{background:var(--verde);color:#fff}
 .ojo:not(.viendo) .raya{display:none}
