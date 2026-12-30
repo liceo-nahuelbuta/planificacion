@@ -1582,10 +1582,11 @@ function fichaPaci(e, nPlanes) {
     <div><label for="fVig">Tiempo de aplicación</label><select id="fVig" ${ro}>${["Anual", "Primer Semestre", "Segundo Semestre"].map(x => `<option ${x === e.vigencia ? "selected" : ""}>${x}</option>`).join("")}</select></div></div>
     <h3>Apoyos de acceso</h3><p class="muted">Se muestran en todas las asignaturas del estudiante.</p>
     <div class="grid g2">${Object.entries(APOYOS).map(([t, l]) => `<fieldset><legend>${esc(t)}</legend>${l.map(x => `<label class="check"><input type="checkbox" data-ap value="${esc(x)}" ${e.apoyos.includes(x) ? "checked" : ""} ${ro}> ${esc(x)}</label>`).join("")}</fieldset>`).join("")}</div>
-    <p><label for="fNota">Otros apoyos</label><textarea id="fNota" style="min-height:60px" ${ro} placeholder="Describe el apoyo, no el diagnóstico">${esc(e.apoyos_nota)}</textarea></p>
+    <p><label for="fNota">Otros apoyos</label><textarea id="fNota" class="crece" style="--l:4" ${ro} placeholder="Describe el apoyo, no el diagnóstico">${esc(e.apoyos_nota)}</textarea></p>
     <div class="row">${utp ? `<button class="pri" id="fGu">Guardar</button>` : ""}<button id="fCe">Cerrar</button><span style="flex:1"></span>${utp ? `<button id="fAr">${e.activo ? "Archivar" : "Reactivar"}</button><button class="del" id="fEl">Eliminar</button>` : ""}</div>
     <p id="fMsg" class="error"></p></div>`;
   $modal.classList.remove("hidden");
+  crecerTodas($modal);
   const cerrar = () => { $modal.classList.add("hidden"); $modal.innerHTML = ""; };
   document.getElementById("fCe").onclick = cerrar;
   if (!utp) return;
@@ -1624,6 +1625,18 @@ async function elegirOA(p, usados) {
   });
 }
 
+// casillas PACI (clase crece): parten con --l líneas y crecen con el texto, sin barra interna
+function crecer(t) {
+  if (!t.offsetWidth) return;   // oculta, por ejemplo al imprimir
+  const y = window.scrollY;
+  t.style.height = "auto";
+  t.style.height = t.scrollHeight + t.offsetHeight - t.clientHeight + "px";
+  if (window.scrollY !== y) window.scrollTo(0, y);
+}
+const crecerTodas = raiz => raiz.querySelectorAll("textarea.crece").forEach(crecer);
+document.addEventListener("input", e => { if (e.target.matches?.("textarea.crece")) crecer(e.target); });
+window.addEventListener("resize", () => crecerTodas(document));
+
 async function vPaci(id) {
   $app.innerHTML = `<p class="muted">Cargando planificación PACI…</p>`;
   const p = (await planesPaci({ id }))[0];
@@ -1640,8 +1653,8 @@ async function vPaci(id) {
   }
   let sucio = false;
   const apoyos = [...est.apoyos, ...(est.apoyos_nota ? [est.apoyos_nota] : [])];
-  const area = (k, i, val, ph, alto) => edita ? `<textarea class="screen-only" data-pf="${k}:${i}" placeholder="${esc(ph)}" style="min-height:${alto}px">${esc(val)}</textarea><div class="foco-print print-only">${esc(val)}</div>` : `<div class="foco-print">${esc(val)}</div>`;
-  const campo = (k, ph) => edita ? `<textarea class="screen-only" data-pc="${k}" placeholder="${esc(ph)}" style="min-height:50px">${esc(p[k])}</textarea><span class="print-only foco-print">${esc(p[k])}</span>` : `<span class="foco-print">${esc(p[k])}</span>`;
+  const area = (k, i, val, ph, lineas) => edita ? `<textarea class="crece screen-only" data-pf="${k}:${i}" placeholder="${esc(ph)}" style="--l:${lineas}">${esc(val)}</textarea><div class="foco-print print-only">${esc(val)}</div>` : `<div class="foco-print">${esc(val)}</div>`;
+  const campo = (k, ph) => edita ? `<textarea class="crece screen-only" data-pc="${k}" placeholder="${esc(ph)}" style="--l:4">${esc(p[k])}</textarea><span class="print-only foco-print">${esc(p[k])}</span>` : `<span class="foco-print">${esc(p[k])}</span>`;
   const mensaje = t => { const m = document.getElementById("msg"); if (m) m.textContent = t; };
 
   function filaHtml(f, i) {
@@ -1651,23 +1664,23 @@ async function vPaci(id) {
         <div class="oa-cod ${edita ? "print-only" : ""}">${esc(ADECUACIONES[f.tipo]?.[0] || "Sin definir")}</div>
         ${f.tipo ? `<p class="muted noprint" style="margin:4px 0">${esc(ADECUACIONES[f.tipo][1])}.</p>` : ""}
         ${f.tipo === "eliminar" ? `<p class="aviso noprint">El Decreto 83 pide evitar la eliminación de aprendizajes básicos imprescindibles, como la lectoescritura y las operaciones matemáticas.</p>` : ""}
-        ${f.tipo && f.tipo !== "mantener" ? area("motivo", i, f.motivo, "Motivo de la adecuación", 60) : ""}</td>
+        ${f.tipo && f.tipo !== "mantener" ? area("motivo", i, f.motivo, "Motivo de la adecuación", 6) : ""}</td>
       ${f.tipo === "eliminar" ? `<td colspan="3" class="muted">Este objetivo no se trabaja con el estudiante en esta unidad.</td>` : `
-      <td>${area("texto", i, f.texto, "Objetivo adaptado al estudiante", 90)}
-        <div class="indic"><b>Indicadores</b>${edita ? `<textarea class="screen-only" data-pind="${i}" placeholder="Un indicador por línea" style="min-height:90px" aria-label="Indicadores, uno por línea">${esc(f.ind.join("\n"))}</textarea>` : ""}
+      <td>${area("texto", i, f.texto, "Objetivo adaptado al estudiante", 6)}
+        <div class="indic"><b>Indicadores</b>${edita ? `<textarea class="crece screen-only" data-pind="${i}" placeholder="Un indicador por línea" style="--l:5" aria-label="Indicadores, uno por línea">${esc(f.ind.join("\n"))}</textarea>` : ""}
         <ul class="ind ${edita ? "print-only" : ""}">${f.ind.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div></td>
-      <td>${area("foco", i, f.foco, "Actividades, y cómo se evaluará al estudiante", 180)}</td>
+      <td>${area("foco", i, f.foco, "Actividades, y cómo se evaluará al estudiante", 12)}</td>
       <td>${edita ? `<select class="oaselect screen-only" data-plogro="${i}" aria-label="Logro">${Object.entries(LOGROS).map(([k, t]) => `<option value="${k}" ${f.logro === k ? "selected" : ""}>${t}</option>`).join("")}</select>` : ""}<span class="${edita ? "print-only" : ""}">${f.logro ? LOGROS[f.logro] : ""}</span></td>`}</tr>`;
   }
   function revision(quien, estado, obs, fecha, opciones, puede, pre) {
     const vig = fecha && p.entregado_en && new Date(fecha) >= new Date(p.entregado_en);
     return `<div><h3 style="margin-top:0">${quien}</h3>${puede && p.entregado_en ? `<label for="${pre}E">Estado</label><select id="${pre}E">${Object.entries(opciones).map(([k, t]) => `<option value="${k}" ${estado === k ? "selected" : ""}>${t}</option>`).join("")}</select>
-      <label for="${pre}O" style="margin-top:8px">Observaciones para el docente</label><textarea id="${pre}O" style="min-height:70px">${esc(obs)}</textarea><p><button class="pri" id="${pre}G">Guardar</button> <span class="error" id="${pre}M"></span></p>`
+      <label for="${pre}O" style="margin-top:8px">Observaciones para el docente</label><textarea id="${pre}O" class="crece" style="--l:4">${esc(obs)}</textarea><p><button class="pri" id="${pre}G">Guardar</button> <span class="error" id="${pre}M"></span></p>`
       : estado ? `<p><span class="pill ${estado === "observada" ? "warn" : "ok"}">${opciones[estado]}</span> <span class="muted">${new Date(fecha).toLocaleDateString("es-CL")}${vig ? "" : " (versión anterior)"}</span></p><div class="foco-print">${esc(obs)}</div>`
       : `<p class="muted">${p.entregado_en ? "Pendiente." : "El docente aún no la envía a revisión."}</p>`}</div>`;
   }
   function dibujar() {
-    const s = estadoPaci(p);
+    const s = estadoPaci(p), y = window.scrollY, x = document.querySelector(".scroll")?.scrollLeft || 0;
     $app.innerHTML = `<div class="card noprint"><div class="row"><button id="pVol">← Volver</button>${cursoPlan ? `<button id="pCur">Ver planificación del curso</button>` : ""}<span style="flex:1"></span><span class="pill ${s.cls}">${s.txt}</span>
       ${edita ? `<button class="pri" id="pGua">Guardar</button>` : ""}${edita && p.docente_id === yo.id ? `<button class="pri" id="pEnv">${p.entregado_en ? "Reenviar a revisión" : "Enviar a revisión"}</button>` : ""}
       <button id="pImp">Imprimir (horizontal)</button>${edita ? `<button class="del" id="pBor">Eliminar</button>` : ""}<span id="msg" class="muted"></span></div>
@@ -1688,6 +1701,8 @@ async function vPaci(id) {
         ${edita ? `<tr class="noprint"><td colspan="5"><button id="pOA">+ Agregar OA (también de niveles anteriores)</button> <button id="pPro">+ Objetivo propio</button></td></tr>` : ""}
         <tr class="dua"><td colspan="5"><b>Resultados y ajustes al cerrar la unidad:</b> ${campo("cierre", "Qué logró, qué se ajusta para la próxima unidad")}</td></tr></tbody></table></div>
     </div></div>${BTN_CAL}`;
+    crecerTodas($app);
+    document.querySelector(".scroll").scrollLeft = x; window.scrollTo(0, y);
     enlazar();
     document.getElementById("bCal").onclick = botonCalendario(() => p.nivel_slug);
   }
